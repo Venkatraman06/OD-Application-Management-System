@@ -53,9 +53,11 @@ namespace OnlineOD.Dtos
         public string Department { get; set; } = string.Empty;
         public string? Section { get; set; }
         public int? Year { get; set; }
+        public string? StaffRole { get; set; }
+        public int? CompetitionTypeId { get; set; }
         public string? Password { get; set; }
         public string Email { get; set; } = string.Empty;
         public string Category { get; set; } = "UG";
-        public bool IsActive { get; set; } = true;
+        public bool? IsActive { get; set; }
     }
 }

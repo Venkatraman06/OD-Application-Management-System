@@ -101,6 +101,32 @@ namespace OnlineOD.Migrations.PostgreSql
                     b.ToTable("Admins");
                 });
 
+            modelBuilder.Entity("OnlineOD.Models.CompetitionType", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name");
+
+                    b.ToTable("CompetitionTypes");
+                });
+
             modelBuilder.Entity("OnlineOD.Models.ContactAdminRequest", b =>
                 {
                     b.Property<int>("Id")
@@ -147,6 +173,9 @@ namespace OnlineOD.Migrations.PostgreSql
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int?>("CompetitionTypeId")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -168,6 +197,8 @@ namespace OnlineOD.Migrations.PostgreSql
                         .HasColumnType("text");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CompetitionTypeId");
 
                     b.ToTable("Events");
                 });
@@ -411,6 +442,9 @@ namespace OnlineOD.Migrations.PostgreSql
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int?>("CompetitionTypeId")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Department")
                         .IsRequired()
                         .HasColumnType("text");
@@ -442,10 +476,16 @@ namespace OnlineOD.Migrations.PostgreSql
                     b.Property<string>("Section")
                         .HasColumnType("text");
 
+                    b.Property<string>("StaffRole")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
                     b.Property<int?>("Year")
                         .HasColumnType("integer");
 
                     b.HasKey("StaffId");
+
+                    b.HasIndex("CompetitionTypeId");
 
                     b.ToTable("Staffs");
                 });
@@ -566,6 +606,26 @@ namespace OnlineOD.Migrations.PostgreSql
                     b.HasKey("Id");
 
                     b.ToTable("WorkingDayOverrides");
+                });
+
+            modelBuilder.Entity("OnlineOD.Models.Event", b =>
+                {
+                    b.HasOne("OnlineOD.Models.CompetitionType", "CompetitionType")
+                        .WithMany()
+                        .HasForeignKey("CompetitionTypeId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("CompetitionType");
+                });
+
+            modelBuilder.Entity("OnlineOD.Models.Staff", b =>
+                {
+                    b.HasOne("OnlineOD.Models.CompetitionType", "CompetitionType")
+                        .WithMany()
+                        .HasForeignKey("CompetitionTypeId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("CompetitionType");
                 });
 #pragma warning restore 612, 618
         }

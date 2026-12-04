@@ -27,6 +27,7 @@ namespace OnlineOD.Data
         public DbSet<Admin> Admins { get; set; }
         public DbSet<SystemSetting> SystemSettings { get; set; }
         public DbSet<AcademicSemester> AcademicSemesters { get; set; }
+        public DbSet<CompetitionType> CompetitionTypes { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -55,6 +56,21 @@ namespace OnlineOD.Data
             modelBuilder.Entity<Admin>()
                 .HasIndex(a => a.AdminId)
                 .IsUnique();
+
+            modelBuilder.Entity<CompetitionType>()
+                .HasIndex(c => c.Name);
+
+            modelBuilder.Entity<Event>()
+                .HasOne(e => e.CompetitionType)
+                .WithMany()
+                .HasForeignKey(e => e.CompetitionTypeId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<Staff>()
+                .HasOne(s => s.CompetitionType)
+                .WithMany()
+                .HasForeignKey(s => s.CompetitionTypeId)
+                .OnDelete(DeleteBehavior.Restrict);
         }
     }
 }

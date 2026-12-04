@@ -1,4 +1,4 @@
-﻿using OnlineOD.Models;
+using OnlineOD.Models;
 
 namespace OnlineOD.Service
 {
@@ -10,6 +10,7 @@ namespace OnlineOD.Service
         Task<Staff> UpdateStaffAsync(Staff staff);
         Task<bool> DeleteStaffAsync(int id);
         Task<Staff> LoginAsync(string username, string password);
+        Task<CompetitionType?> GetCompetitionTypeByIdAsync(int id);
         //Task LoginAsync(object username, object password);
         //Task LoginAsync(string username, object password);
     }

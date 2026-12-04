@@ -1011,5 +1011,83 @@ namespace OnlineOD.Controllers
                 message = $"Successfully promoted {eligibleStudents.Count} {cat} students from Year {fromYr} to Year {newYear}."
             });
         }
+
+        // GET /api/Admin/StaffAssignmentOptions
+        // Returns distinct Sections and Years from existing database records (Students, Staffs, AcademicSemesters, WorkingDayOverrides).
+        [HttpGet("StaffAssignmentOptions")]
+        public async Task<IActionResult> GetStaffAssignmentOptions()
+        {
+            var studentSections = await _context.Students
+                .AsNoTracking()
+                .Where(s => s.Section != null && s.Section != "")
+                .Select(s => s.Section!)
+                .Distinct()
+                .ToListAsync();
+
+            var staffSections = await _context.Staffs
+                .AsNoTracking()
+                .Where(s => s.Section != null && s.Section != "")
+                .Select(s => s.Section!)
+                .Distinct()
+                .ToListAsync();
+
+            var overrideSections = await _context.WorkingDayOverrides
+                .AsNoTracking()
+                .Where(w => w.Section != null && w.Section != "")
+                .Select(w => w.Section!)
+                .Distinct()
+                .ToListAsync();
+
+            var sectionMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var raw in studentSections.Concat(staffSections).Concat(overrideSections))
+            {
+                var trimmed = raw.Trim();
+                if (!string.IsNullOrEmpty(trimmed) && !sectionMap.ContainsKey(trimmed))
+                {
+                    sectionMap[trimmed] = trimmed;
+                }
+            }
+            var sections = sectionMap.Values
+                .OrderBy(s => s, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var studentYears = await _context.Students
+                .AsNoTracking()
+                .Where(s => s.Year > 0)
+                .Select(s => s.Year)
+                .Distinct()
+                .ToListAsync();
+
+            var staffYears = await _context.Staffs
+                .AsNoTracking()
+                .Where(s => s.Year != null && s.Year.Value > 0)
+                .Select(s => s.Year!.Value)
+                .Distinct()
+                .ToListAsync();
+
+            var semesterYears = await _context.AcademicSemesters
+                .AsNoTracking()
+                .Where(a => a.Year > 0)
+                .Select(a => a.Year)
+                .Distinct()
+                .ToListAsync();
+
+            var overrideYears = await _context.WorkingDayOverrides
+                .AsNoTracking()
+                .Where(w => w.Year != null && w.Year.Value > 0)
+                .Select(w => w.Year!.Value)
+                .Distinct()
+                .ToListAsync();
+
+            var years = studentYears
+                .Concat(staffYears)
+                .Concat(semesterYears)
+                .Concat(overrideYears)
+                .Distinct()
+                .OrderBy(y => y)
+                .ToList();
+
+            return Ok(new { sections, years });
+        }
     }
 }

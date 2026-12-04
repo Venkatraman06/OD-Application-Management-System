@@ -49,6 +49,7 @@ namespace OnlineOD.Controllers
             }
 
             var activeEvents = await _context.Events
+                .Include(e => e.CompetitionType)
                 .Where(e => e.IsActive)
                 .OrderBy(e => e.EventName)
                 .Select(e => new
@@ -57,7 +58,9 @@ namespace OnlineOD.Controllers
                     eventName = e.EventName,
                     collegeName = e.CollegeName,
                     startingDate = e.StartingDate,
-                    deadlineDate = e.DeadlineDate
+                    deadlineDate = e.DeadlineDate,
+                    competitionTypeId = e.CompetitionTypeId,
+                    competitionTypeName = e.CompetitionType != null ? e.CompetitionType.Name : null
                 })
                 .ToListAsync();
 
@@ -87,6 +90,7 @@ namespace OnlineOD.Controllers
             }
 
             var events = await _context.Events
+                .Include(e => e.CompetitionType)
                 .OrderByDescending(e => e.CreatedAt)
                 .ToListAsync();
 
@@ -111,7 +115,9 @@ namespace OnlineOD.Controllers
                     deadlineDate = e.DeadlineDate,
                     createdAt = e.CreatedAt,
                     isActive = e.IsActive,
-                    status = status
+                    status = status,
+                    competitionTypeId = e.CompetitionTypeId,
+                    competitionTypeName = e.CompetitionType != null ? e.CompetitionType.Name : null
                 };
             }).ToList();
 
@@ -123,9 +129,23 @@ namespace OnlineOD.Controllers
         [HttpGet("{id}")]
         public async Task<IActionResult> GetEventById(int id)
         {
-            var evt = await _context.Events.FindAsync(id);
+            var evt = await _context.Events
+                .Include(e => e.CompetitionType)
+                .FirstOrDefaultAsync(e => e.Id == id);
             if (evt == null) return NotFound(new { message = "Event not found." });
-            return Ok(evt);
+
+            return Ok(new
+            {
+                id = evt.Id,
+                eventName = evt.EventName,
+                collegeName = evt.CollegeName,
+                startingDate = evt.StartingDate,
+                deadlineDate = evt.DeadlineDate,
+                createdAt = evt.CreatedAt,
+                isActive = evt.IsActive,
+                competitionTypeId = evt.CompetitionTypeId,
+                competitionTypeName = evt.CompetitionType != null ? evt.CompetitionType.Name : null
+            });
         }
 
         // POST /api/Events
@@ -148,6 +168,13 @@ namespace OnlineOD.Controllers
             if (string.IsNullOrWhiteSpace(dto.DeadlineDate))
                 return BadRequest(new { message = "Deadline date is required." });
 
+            if (!dto.CompetitionTypeId.HasValue || dto.CompetitionTypeId.Value <= 0)
+                return BadRequest(new { message = "Competition type is required." });
+
+            var compType = await _context.CompetitionTypes.FindAsync(dto.CompetitionTypeId.Value);
+            if (compType == null)
+                return BadRequest(new { message = "Selected competition type was not found." });
+
             if (string.Compare(dto.DeadlineDate.Trim(), dto.StartingDate.Trim(), StringComparison.Ordinal) < 0)
                 return BadRequest(new { message = "Deadline date cannot be before starting date." });
 
@@ -157,6 +184,7 @@ namespace OnlineOD.Controllers
                 CollegeName = dto.CollegeName.Trim(),
                 StartingDate = dto.StartingDate.Trim(),
                 DeadlineDate = dto.DeadlineDate.Trim(),
+                CompetitionTypeId = compType.Id,
                 CreatedAt = DateTime.UtcNow,
                 IsActive = true
             };
@@ -164,7 +192,22 @@ namespace OnlineOD.Controllers
             _context.Events.Add(evt);
             await _context.SaveChangesAsync();
 
-            return Ok(new { message = "Event created successfully.", eventObj = evt });
+            return Ok(new
+            {
+                message = "Event created successfully.",
+                eventObj = new
+                {
+                    id = evt.Id,
+                    eventName = evt.EventName,
+                    collegeName = evt.CollegeName,
+                    startingDate = evt.StartingDate,
+                    deadlineDate = evt.DeadlineDate,
+                    createdAt = evt.CreatedAt,
+                    isActive = evt.IsActive,
+                    competitionTypeId = evt.CompetitionTypeId,
+                    competitionTypeName = compType.Name
+                }
+            });
         }
 
         // PUT /api/Events/{id}
@@ -175,7 +218,9 @@ namespace OnlineOD.Controllers
             if (dto == null)
                 return BadRequest(new { message = "Event data is required." });
 
-            var evt = await _context.Events.FindAsync(id);
+            var evt = await _context.Events
+                .Include(e => e.CompetitionType)
+                .FirstOrDefaultAsync(e => e.Id == id);
             if (evt == null) return NotFound(new { message = "Event not found." });
 
             if (!string.IsNullOrWhiteSpace(dto.EventName)) evt.EventName = dto.EventName.Trim();
@@ -186,11 +231,39 @@ namespace OnlineOD.Controllers
             if (string.Compare(evt.DeadlineDate, evt.StartingDate, StringComparison.Ordinal) < 0)
                 return BadRequest(new { message = "Deadline date cannot be before starting date." });
 
+            if (dto.CompetitionTypeId.HasValue)
+            {
+                if (dto.CompetitionTypeId.Value <= 0)
+                    return BadRequest(new { message = "Please select a valid competition type." });
+
+                var compType = await _context.CompetitionTypes.FindAsync(dto.CompetitionTypeId.Value);
+                if (compType == null)
+                    return BadRequest(new { message = "Selected competition type was not found." });
+
+                evt.CompetitionTypeId = compType.Id;
+                evt.CompetitionType = compType;
+            }
+
             if (dto.IsActive.HasValue) evt.IsActive = dto.IsActive.Value;
 
             await _context.SaveChangesAsync();
 
-            return Ok(new { message = "Event updated successfully.", eventObj = evt });
+            return Ok(new
+            {
+                message = "Event updated successfully.",
+                eventObj = new
+                {
+                    id = evt.Id,
+                    eventName = evt.EventName,
+                    collegeName = evt.CollegeName,
+                    startingDate = evt.StartingDate,
+                    deadlineDate = evt.DeadlineDate,
+                    createdAt = evt.CreatedAt,
+                    isActive = evt.IsActive,
+                    competitionTypeId = evt.CompetitionTypeId,
+                    competitionTypeName = evt.CompetitionType?.Name
+                }
+            });
         }
 
         // DELETE /api/Events/{id}
@@ -232,6 +305,7 @@ namespace OnlineOD.Controllers
         public string? CollegeName { get; set; }
         public string? StartingDate { get; set; }
         public string? DeadlineDate { get; set; }
+        public int? CompetitionTypeId { get; set; }
         public bool? IsActive { get; set; }
     }
 }

@@ -222,5 +222,161 @@ namespace OnlineOD.Controllers
             await _context.SaveChangesAsync();
             return NoContent();
         }
+
+        public class CompetitionTypeDto
+        {
+            public string? Name { get; set; }
+        }
+
+        // GET /api/Settings/CompetitionTypes
+        [Authorize(Roles = "Student,Staff,HOD,Admin")]
+        [HttpGet("CompetitionTypes")]
+        public async Task<IActionResult> GetCompetitionTypes()
+        {
+            var types = await _context.CompetitionTypes
+                .AsNoTracking()
+                .OrderBy(c => c.Name)
+                .ToListAsync();
+
+            var eventCounts = await _context.Events
+                .Where(e => e.CompetitionTypeId != null)
+                .GroupBy(e => e.CompetitionTypeId!.Value)
+                .Select(g => new { TypeId = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.TypeId, x => x.Count);
+
+            var staffCounts = await _context.Staffs
+                .Where(s => s.CompetitionTypeId != null)
+                .GroupBy(s => s.CompetitionTypeId!.Value)
+                .Select(g => new { TypeId = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.TypeId, x => x.Count);
+
+            var result = types.Select(t => new
+            {
+                id = t.Id,
+                name = t.Name,
+                createdAt = t.CreatedAt,
+                updatedAt = t.UpdatedAt,
+                eventCount = eventCounts.GetValueOrDefault(t.Id, 0),
+                staffCount = staffCounts.GetValueOrDefault(t.Id, 0)
+            }).ToList();
+
+            return Ok(result);
+        }
+
+        // POST /api/Settings/CompetitionTypes
+        [Authorize(Roles = "Admin")]
+        [HttpPost("CompetitionTypes")]
+        public async Task<IActionResult> CreateCompetitionType([FromBody] CompetitionTypeDto dto)
+        {
+            if (dto == null || string.IsNullOrWhiteSpace(dto.Name))
+                return BadRequest(new { message = "Competition type name is required." });
+
+            var cleanName = dto.Name.Trim();
+            if (cleanName.Length > 150)
+                return BadRequest(new { message = "Competition type name cannot exceed 150 characters." });
+
+            var duplicateExists = await _context.CompetitionTypes
+                .AnyAsync(c => c.Name.ToLower() == cleanName.ToLower());
+            if (duplicateExists)
+                return Conflict(new { message = $"Competition type '{cleanName}' already exists." });
+
+            var entity = new CompetitionType
+            {
+                Name = cleanName,
+                CreatedAt = DateTime.UtcNow
+            };
+
+            _context.CompetitionTypes.Add(entity);
+            await _context.SaveChangesAsync();
+
+            return Ok(new
+            {
+                message = "Competition type added successfully.",
+                competitionType = new
+                {
+                    id = entity.Id,
+                    name = entity.Name,
+                    createdAt = entity.CreatedAt,
+                    updatedAt = entity.UpdatedAt,
+                    eventCount = 0,
+                    staffCount = 0
+                }
+            });
+        }
+
+        // PUT /api/Settings/CompetitionTypes/{id}
+        [Authorize(Roles = "Admin")]
+        [HttpPut("CompetitionTypes/{id}")]
+        public async Task<IActionResult> UpdateCompetitionType(int id, [FromBody] CompetitionTypeDto dto)
+        {
+            if (dto == null || string.IsNullOrWhiteSpace(dto.Name))
+                return BadRequest(new { message = "Competition type name is required." });
+
+            var cleanName = dto.Name.Trim();
+            if (cleanName.Length > 150)
+                return BadRequest(new { message = "Competition type name cannot exceed 150 characters." });
+
+            var existing = await _context.CompetitionTypes.FindAsync(id);
+            if (existing == null)
+                return NotFound(new { message = "Competition type not found." });
+
+            var duplicateExists = await _context.CompetitionTypes
+                .AnyAsync(c => c.Id != id && c.Name.ToLower() == cleanName.ToLower());
+            if (duplicateExists)
+                return Conflict(new { message = $"Competition type '{cleanName}' already exists." });
+
+            existing.Name = cleanName;
+            existing.UpdatedAt = DateTime.UtcNow;
+            await _context.SaveChangesAsync();
+
+            var eventCount = await _context.Events.CountAsync(e => e.CompetitionTypeId == id);
+            var staffCount = await _context.Staffs.CountAsync(s => s.CompetitionTypeId == id);
+
+            return Ok(new
+            {
+                message = "Competition type updated successfully.",
+                competitionType = new
+                {
+                    id = existing.Id,
+                    name = existing.Name,
+                    createdAt = existing.CreatedAt,
+                    updatedAt = existing.UpdatedAt,
+                    eventCount,
+                    staffCount
+                }
+            });
+        }
+
+        // DELETE /api/Settings/CompetitionTypes/{id}
+        [Authorize(Roles = "Admin")]
+        [HttpDelete("CompetitionTypes/{id}")]
+        public async Task<IActionResult> DeleteCompetitionType(int id)
+        {
+            var existing = await _context.CompetitionTypes.FindAsync(id);
+            if (existing == null)
+                return NotFound(new { message = "Competition type not found." });
+
+            var eventCount = await _context.Events.CountAsync(e => e.CompetitionTypeId == id);
+            var staffCount = await _context.Staffs.CountAsync(s => s.CompetitionTypeId == id);
+
+            if (eventCount > 0 || staffCount > 0)
+            {
+                var refs = new List<string>();
+                if (eventCount > 0) refs.Add($"{eventCount} event{(eventCount == 1 ? "" : "s")}");
+                if (staffCount > 0) refs.Add($"{staffCount} staff assignment{(staffCount == 1 ? "" : "s")}");
+
+                return Conflict(new
+                {
+                    message = $"Cannot delete '{existing.Name}' because it is currently used by {string.Join(" and ", refs)}. Please reassign or remove those references first.",
+                    eventCount,
+                    staffCount
+                });
+            }
+
+            _context.CompetitionTypes.Remove(existing);
+            await _context.SaveChangesAsync();
+
+            return Ok(new { message = "Competition type deleted successfully." });
+        }
     }
 }

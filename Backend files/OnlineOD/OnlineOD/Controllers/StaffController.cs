@@ -31,12 +31,9 @@ namespace OnlineOD.Controllers
             _jwtTokenService = jwtTokenService;
         }
 
-        [Authorize(Roles = "Admin")]
-        [HttpGet]
-        public async Task<IActionResult> GetAll()
+        private static object MapStaffResponse(Staff s, string? compTypeName = null)
         {
-            var staffs = await _staffService.GetAllStaffAsync();
-            var list = staffs.Select(s => new
+            return new
             {
                 staffId = s.StaffId,
                 name = s.Name,
@@ -47,9 +44,19 @@ namespace OnlineOD.Controllers
                 category = s.Category ?? "UG",
                 email = s.Email,
                 isActive = s.IsActive,
-                signatureUrl = s.DigitalSignature
-            });
-            return Ok(list);
+                signatureUrl = s.DigitalSignature,
+                staffRole = s.StaffRole,
+                competitionTypeId = s.CompetitionTypeId,
+                competitionTypeName = compTypeName ?? s.CompetitionType?.Name
+            };
+        }
+
+        [Authorize(Roles = "Admin")]
+        [HttpGet]
+        public async Task<IActionResult> GetAll()
+        {
+            var staffs = await _staffService.GetAllStaffAsync();
+            return Ok(staffs.Select(s => MapStaffResponse(s)));
         }
 
         [Authorize(Roles = "Staff,Admin")]
@@ -68,40 +75,53 @@ namespace OnlineOD.Controllers
             if (User.IsInRole("Staff") && !staff.IsActive)
                 return StatusCode(403, new { message = "Your staff account has been deactivated." });
 
-            return Ok(new
-            {
-                staffId = staff.StaffId,
-                name = staff.Name,
-                rollNumber = staff.RollNumber,
-                department = staff.Department,
-                section = staff.Section,
-                year = staff.Year,
-                category = staff.Category ?? "UG",
-                email = staff.Email,
-                isActive = staff.IsActive,
-                signatureUrl = staff.DigitalSignature
-            });
+            return Ok(MapStaffResponse(staff));
         }
 
         [Authorize(Roles = "Admin")]
         [HttpPost]
         public async Task<IActionResult> AddStaff([FromBody] Staff staff)
         {
-            if (staff != null && string.IsNullOrWhiteSpace(staff.Category)) staff.Category = "UG";
-            var added = await _staffService.AddStaffAsync(staff);
-            return Ok(new
+            if (staff == null) return BadRequest(new { message = "Staff data is required." });
+            if (string.IsNullOrWhiteSpace(staff.Category)) staff.Category = "UG";
+
+            string? compTypeName = null;
+            if (!string.IsNullOrWhiteSpace(staff.StaffRole))
             {
-                staffId = added.StaffId,
-                name = added.Name,
-                rollNumber = added.RollNumber,
-                department = added.Department,
-                section = added.Section,
-                year = added.Year,
-                category = added.Category ?? "UG",
-                email = added.Email,
-                isActive = added.IsActive,
-                signatureUrl = added.DigitalSignature
-            });
+                var role = staff.StaffRole.Trim();
+                if (role == "Class Coordinator")
+                {
+                    if (string.IsNullOrWhiteSpace(staff.Section))
+                        return BadRequest(new { message = "Section is required for Class Coordinator." });
+                    if (!staff.Year.HasValue || staff.Year.Value <= 0)
+                        return BadRequest(new { message = "Year is required for Class Coordinator." });
+
+                    staff.StaffRole = "Class Coordinator";
+                    staff.Section = staff.Section.Trim();
+                    staff.CompetitionTypeId = null;
+                }
+                else if (role == "Event Coordinator")
+                {
+                    if (!staff.CompetitionTypeId.HasValue || staff.CompetitionTypeId.Value <= 0)
+                        return BadRequest(new { message = "Competition Type is required for Event Coordinator." });
+
+                    var compType = await _staffService.GetCompetitionTypeByIdAsync(staff.CompetitionTypeId.Value);
+                    if (compType == null)
+                        return BadRequest(new { message = "Selected competition type was not found." });
+
+                    staff.StaffRole = "Event Coordinator";
+                    staff.Section = null;
+                    staff.Year = null;
+                    compTypeName = compType.Name;
+                }
+                else
+                {
+                    return BadRequest(new { message = "Role must be either 'Class Coordinator' or 'Event Coordinator'." });
+                }
+            }
+
+            var added = await _staffService.AddStaffAsync(staff);
+            return Ok(MapStaffResponse(added, compTypeName));
         }
 
         [Authorize(Roles = "Staff,Admin")]
@@ -128,6 +148,8 @@ namespace OnlineOD.Controllers
                     Department   = existing.Department,     // Locked
                     Section      = existing.Section,        // Locked
                     Year         = existing.Year,           // Locked
+                    StaffRole    = existing.StaffRole,      // Locked
+                    CompetitionTypeId = existing.CompetitionTypeId, // Locked
                     Category     = existing.Category,       // Locked
                     IsActive     = existing.IsActive,       // Locked
                     DigitalSignature = existing.DigitalSignature, // Preserved — only Admin can change via UploadSignature
@@ -137,19 +159,7 @@ namespace OnlineOD.Controllers
                 };
 
                 var updated = await _staffService.UpdateStaffAsync(safeStaff);
-                return Ok(new
-                {
-                    staffId = updated.StaffId,
-                    name = updated.Name,
-                    rollNumber = updated.RollNumber,
-                    department = updated.Department,
-                    section = updated.Section,
-                    year = updated.Year,
-                    category = updated.Category ?? "UG",
-                    email = updated.Email,
-                    isActive = updated.IsActive,
-                    signatureUrl = updated.DigitalSignature
-                });
+                return Ok(MapStaffResponse(updated, existing.CompetitionType?.Name));
             }
             else
             {
@@ -157,37 +167,69 @@ namespace OnlineOD.Controllers
                 var existingStaffForAdmin = await _staffService.GetStaffByIdAsync(dto.StaffId);
                 if (existingStaffForAdmin == null) return NotFound();
 
+                var targetRole = !string.IsNullOrWhiteSpace(dto.StaffRole)
+                    ? dto.StaffRole.Trim()
+                    : existingStaffForAdmin.StaffRole;
+
+                string? resolvedSection = dto.Section;
+                int? resolvedYear = dto.Year ?? existingStaffForAdmin.Year;
+                int? resolvedCompetitionTypeId = null;
+                string? compTypeName = null;
+
+                if (!string.IsNullOrWhiteSpace(targetRole))
+                {
+                    if (targetRole == "Class Coordinator")
+                    {
+                        if (string.IsNullOrWhiteSpace(dto.Section))
+                            return BadRequest(new { message = "Section is required for Class Coordinator." });
+                        if (!dto.Year.HasValue || dto.Year.Value <= 0)
+                            return BadRequest(new { message = "Year is required for Class Coordinator." });
+
+                        resolvedSection = dto.Section.Trim();
+                        resolvedYear = dto.Year;
+                        resolvedCompetitionTypeId = null;
+                    }
+                    else if (targetRole == "Event Coordinator")
+                    {
+                        if (!dto.CompetitionTypeId.HasValue || dto.CompetitionTypeId.Value <= 0)
+                            return BadRequest(new { message = "Competition Type is required for Event Coordinator." });
+
+                        var compType = await _staffService.GetCompetitionTypeByIdAsync(dto.CompetitionTypeId.Value);
+                        if (compType == null)
+                            return BadRequest(new { message = "Selected competition type was not found." });
+
+                        resolvedSection = null;
+                        resolvedYear = null;
+                        resolvedCompetitionTypeId = compType.Id;
+                        compTypeName = compType.Name;
+                    }
+                    else
+                    {
+                        return BadRequest(new { message = "Role must be either 'Class Coordinator' or 'Event Coordinator'." });
+                    }
+                }
+
                 var staffEntity = new Staff
                 {
                     StaffId = dto.StaffId,
                     Name = dto.Name,
                     RollNumber = dto.RollNumber,
                     Department = dto.Department,
-                    Section = dto.Section,
-                    Year = dto.Year ?? existingStaffForAdmin.Year,
+                    Section = resolvedSection,
+                    Year = resolvedYear,
+                    StaffRole = targetRole,
+                    CompetitionTypeId = resolvedCompetitionTypeId,
                     Category = string.IsNullOrWhiteSpace(dto.Category) ? (existingStaffForAdmin.Category ?? "UG") : dto.Category.Trim().ToUpper(),
                     Email = dto.Email,
                     Password = string.IsNullOrWhiteSpace(dto.Password) ? existingStaffForAdmin.Password : dto.Password,
-                    IsActive = dto.IsActive,
+                    IsActive = dto.IsActive ?? existingStaffForAdmin.IsActive,
                     // Preserve existing signature — signature is only changed via the dedicated UploadSignature endpoint
                     DigitalSignature = existingStaffForAdmin.DigitalSignature
                 };
 
                 var updated = await _staffService.UpdateStaffAsync(staffEntity);
                 if (updated == null) return NotFound();
-                return Ok(new
-                {
-                    staffId = updated.StaffId,
-                    name = updated.Name,
-                    rollNumber = updated.RollNumber,
-                    department = updated.Department,
-                    section = updated.Section,
-                    year = updated.Year,
-                    category = updated.Category ?? "UG",
-                    email = updated.Email,
-                    isActive = updated.IsActive,
-                    signatureUrl = updated.DigitalSignature
-                });
+                return Ok(MapStaffResponse(updated, compTypeName));
             }
         }
 

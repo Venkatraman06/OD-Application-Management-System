@@ -267,6 +267,18 @@ using (var scope = app.Services.CreateScope())
                         ""EndDate"" text NOT NULL,
                         ""CreatedAt"" timestamp with time zone NOT NULL DEFAULT NOW()
                     );
+
+                    CREATE TABLE IF NOT EXISTS ""CompetitionTypes"" (
+                        ""Id"" serial PRIMARY KEY,
+                        ""Name"" varchar(150) NOT NULL,
+                        ""CreatedAt"" timestamp with time zone NOT NULL DEFAULT NOW(),
+                        ""UpdatedAt"" timestamp with time zone NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS ""IX_CompetitionTypes_Name"" ON ""CompetitionTypes"" (""Name"");
+
+                    ALTER TABLE ""Events"" ADD COLUMN IF NOT EXISTS ""CompetitionTypeId"" integer NULL REFERENCES ""CompetitionTypes""(""Id"") ON DELETE RESTRICT;
+                    ALTER TABLE ""Staffs"" ADD COLUMN IF NOT EXISTS ""StaffRole"" varchar(50) NULL;
+                    ALTER TABLE ""Staffs"" ADD COLUMN IF NOT EXISTS ""CompetitionTypeId"" integer NULL REFERENCES ""CompetitionTypes""(""Id"") ON DELETE RESTRICT;
                 ");
             }
             else
@@ -340,6 +352,36 @@ using (var scope = app.Services.CreateScope())
                             [EndDate] nvarchar(50) NOT NULL,
                             [CreatedAt] datetime2 NOT NULL DEFAULT GETUTCDATE()
                         );
+                    END
+
+                    IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'CompetitionTypes')
+                    BEGIN
+                        CREATE TABLE [CompetitionTypes] (
+                            [Id] int IDENTITY(1,1) PRIMARY KEY,
+                            [Name] nvarchar(150) NOT NULL,
+                            [CreatedAt] datetime2 NOT NULL DEFAULT GETUTCDATE(),
+                            [UpdatedAt] datetime2 NULL
+                        );
+                        CREATE INDEX [IX_CompetitionTypes_Name] ON [CompetitionTypes] ([Name]);
+                    END
+
+                    IF COL_LENGTH('Events', 'CompetitionTypeId') IS NULL
+                    BEGIN
+                        ALTER TABLE [Events] ADD [CompetitionTypeId] int NULL;
+                        ALTER TABLE [Events] ADD CONSTRAINT [FK_Events_CompetitionTypes_CompetitionTypeId]
+                            FOREIGN KEY ([CompetitionTypeId]) REFERENCES [CompetitionTypes]([Id]);
+                    END
+
+                    IF COL_LENGTH('Staffs', 'StaffRole') IS NULL
+                    BEGIN
+                        ALTER TABLE [Staffs] ADD [StaffRole] nvarchar(50) NULL;
+                    END
+
+                    IF COL_LENGTH('Staffs', 'CompetitionTypeId') IS NULL
+                    BEGIN
+                        ALTER TABLE [Staffs] ADD [CompetitionTypeId] int NULL;
+                        ALTER TABLE [Staffs] ADD CONSTRAINT [FK_Staffs_CompetitionTypes_CompetitionTypeId]
+                            FOREIGN KEY ([CompetitionTypeId]) REFERENCES [CompetitionTypes]([Id]);
                     END
                 ");
             }

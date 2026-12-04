@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
 
 namespace OnlineOD.Models
 {
@@ -16,6 +17,16 @@ namespace OnlineOD.Models
         public string? Section { get; set; }
 
         public int? Year { get; set; }
+
+        // Staff responsibility type ("Class Coordinator" or "Event Coordinator").
+        // Separate from authentication role ("Staff").
+        [MaxLength(50)]
+        public string? StaffRole { get; set; }
+
+        public int? CompetitionTypeId { get; set; }
+
+        [ForeignKey(nameof(CompetitionTypeId))]
+        public CompetitionType? CompetitionType { get; set; }
 
         public string Password { get; set; }
 

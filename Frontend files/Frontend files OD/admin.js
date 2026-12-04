@@ -136,6 +136,12 @@ function initAdminApp() {
     let students = [];
     let staff = [];
     let hods = [];
+    let competitionTypes = [];
+    let competitionTypesLoaded = false;
+    let competitionTypesPromise = null;
+    let staffAssignmentOptions = { sections: [], years: [] };
+    let staffAssignmentOptionsLoaded = false;
+    let staffAssignmentOptionsPromise = null;
 
     // ── Tabs / Side Navigation ──
     const adminTabsNav = document.querySelector('.admin-tabs');
@@ -161,7 +167,7 @@ function initAdminApp() {
         else if (tab === 'requests')       loadRequests();
         else if (tab === 'odrequests')     loadOdRequests();
         else if (tab === 'certificates')   loadCertificates();
-        else if (tab === 'events')         loadEvents();
+        else if (tab === 'events')         { ensureCompetitionTypes(); loadEvents(); }
         else if (tab === 'settings')       loadAdminSettings();
         else if (tab === 'accounts')       loadAdminAccounts();
     }
@@ -265,7 +271,7 @@ function initAdminApp() {
 
     // ── Settings Sub-tab switcher ──
     function switchSettingsSubtab(subtab) {
-        ['prefix', 'colors', 'academic'].forEach(s => {
+        ['prefix', 'colors', 'academic', 'eventType'].forEach(s => {
             const cap = s.charAt(0).toUpperCase() + s.slice(1);
             const view = document.getElementById(`subtabViewSettings${cap}`);
             const btn  = document.getElementById(`subtabSettings${cap}`);
@@ -278,11 +284,15 @@ function initAdminApp() {
         if (subtab === 'academic') {
             loadAcademicSemesters();
             checkPromoteCount();
+        } else if (subtab === 'eventType') {
+            clearCompetitionTypesAlert();
+            ensureCompetitionTypes();
         }
     }
     document.getElementById('subtabSettingsPrefix')?.addEventListener('click', () => switchSettingsSubtab('prefix'));
     document.getElementById('subtabSettingsColors')?.addEventListener('click', () => switchSettingsSubtab('colors'));
     document.getElementById('subtabSettingsAcademic')?.addEventListener('click', () => switchSettingsSubtab('academic'));
+    document.getElementById('subtabSettingsEventType')?.addEventListener('click', () => switchSettingsSubtab('eventType'));
 
 
 
@@ -315,7 +325,7 @@ function initAdminApp() {
         if (e.target === deleteOverlay) { pendingDelete = null; deleteOverlay.classList.remove('active'); }
     });
     document.getElementById('deleteConfirmBtn')?.addEventListener('click', async () => {
-        if (!pendingDelete) return;
+        if (!pendingDelete || pendingDelete.kind === 'adminaccount') return;
         const { kind, id } = pendingDelete;
         deleteOverlay.classList.remove('active');
         try {
@@ -324,15 +334,35 @@ function initAdminApp() {
                 : kind === 'request' ? `Admin/ContactRequests/${id}`
                 : kind === 'odrequest' ? `Admin/ODRequests/${id}`
                 : kind === 'event' ? `Events/${id}`
+                : kind === 'competitionType' ? `Settings/CompetitionTypes/${id}`
                 : `Hod/${id}`;
             const res = await adminFetch(`${API_BASE}/api/${endpoint}`, { method: 'DELETE' });
-            if (!res.ok) { showToast('error', 'Delete failed.'); return; }
+            if (!res.ok) {
+                const text = await res.text().catch(() => '');
+                let msg = 'Delete failed.';
+                try {
+                    const parsed = JSON.parse(text);
+                    if (parsed.message) msg = parsed.message;
+                } catch {
+                    if (text && text.length < 220) msg = text;
+                }
+                showToast('error', msg);
+                if (kind === 'competitionType') {
+                    showCompetitionTypesAlert('error', msg);
+                }
+                pendingDelete = null;
+                return;
+            }
             showToast('success', 'Deleted.');
-            if (kind === 'student') loadStudents();
-            else if (kind === 'staff') loadStaff();
+            if (kind === 'student') { staffAssignmentOptionsLoaded = false; loadStudents(); }
+            else if (kind === 'staff') { staffAssignmentOptionsLoaded = false; competitionTypesLoaded = false; loadStaff(); }
             else if (kind === 'request') loadRequests();
             else if (kind === 'odrequest') loadOdRequests();
-            else if (kind === 'event') loadEvents();
+            else if (kind === 'event') { competitionTypesLoaded = false; loadEvents(); }
+            else if (kind === 'competitionType') {
+                clearCompetitionTypesAlert();
+                await ensureCompetitionTypes(true);
+            }
             else loadHods();
         } catch (err) {
             console.error(err);
@@ -745,6 +775,7 @@ function initAdminApp() {
             const studentPasswordHint = document.getElementById('studentPasswordHint');
             if (studentPasswordHint) studentPasswordHint.textContent = '(required for new student)';
             studentSubmitBtn.textContent = 'Add Student';
+            staffAssignmentOptionsLoaded = false;
             loadStudents();
         } catch (err) {
             console.error(err);
@@ -780,22 +811,33 @@ function initAdminApp() {
         const tbody = document.getElementById('staffTableBody');
         if (!tbody) return;
         if (!list.length) {
-            tbody.innerHTML = '<tr><td colspan="9" class="table-empty">No staff yet.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="10" class="table-empty">No staff yet.</td></tr>';
             return;
         }
         tbody.innerHTML = list.map(s => {
             const id = s.staffId ?? s.StaffId;
             const cat = s.category ?? s.Category ?? 'UG';
             const active = (s.isActive ?? s.IsActive) !== false;
+            const roleVal = s.staffRole ?? s.StaffRole ?? '';
+            const compTypeName = s.competitionTypeName ?? s.CompetitionTypeName ?? '';
+            const isEventCoord = roleVal === 'Event Coordinator';
+            const roleDisplay = roleVal
+                ? (isEventCoord
+                    ? `<span class="staff-role-badge role-event">Event Coordinator</span>${compTypeName ? `<div class="staff-assignment-sub"><span class="competition-type-pill">${esc(compTypeName)}</span></div>` : ''}`
+                    : `<span class="staff-role-badge role-class">Class Coordinator</span>`)
+                : `<span class="staff-role-badge role-class">Class Coordinator</span>`;
+            const secCell = isEventCoord ? '-' : esc(s.section ?? s.Section ?? '-');
+            const yearCell = isEventCoord ? '-' : esc(s.year ?? s.Year ?? '-');
             const statusBtn = `<button type="button" class="account-toggle-switch ${active ? 'active' : 'inactive'}" data-toggle-id="${id}" data-role="staff" title="Status: ${active ? 'Active (ON)' : 'Deactivated (OFF)'}. Click to turn ${active ? 'OFF' : 'ON'}"><span class="toggle-slider"></span><span class="toggle-text">${active ? 'ON' : 'OFF'}</span></button>`;
             return `
             <tr>
                 <td>${esc(s.name ?? s.Name)}</td>
                 <td>${esc(s.rollNumber ?? s.RollNumber)}</td>
+                <td>${roleDisplay}</td>
                 <td><span class="badge-category ${cat === 'PG' ? 'badge-pg' : ''}">${esc(cat)}</span></td>
                 <td>${esc(s.department ?? s.Department)}</td>
-                <td>${esc(s.section ?? s.Section ?? '-')}</td>
-                <td>${esc(s.year ?? s.Year ?? '-')}</td>
+                <td>${secCell}</td>
+                <td>${yearCell}</td>
                 <td>${esc(s.email ?? s.Email)}</td>
                 <td>${statusBtn}</td>
                 <td>
@@ -828,7 +870,13 @@ function initAdminApp() {
         const dept = (document.getElementById('staffDeptFilter')?.value ?? '').trim().toLowerCase();
         const year = (document.getElementById('staffYearFilter')?.value ?? '').trim();
         let list = staff;
-        if (q)    list = list.filter(s => (s.name ?? s.Name ?? '').toLowerCase().includes(q) || (s.rollNumber ?? s.RollNumber ?? '').toLowerCase().includes(q) || (s.email ?? s.Email ?? '').toLowerCase().includes(q));
+        if (q)    list = list.filter(s =>
+            (s.name ?? s.Name ?? '').toLowerCase().includes(q) ||
+            (s.rollNumber ?? s.RollNumber ?? '').toLowerCase().includes(q) ||
+            (s.email ?? s.Email ?? '').toLowerCase().includes(q) ||
+            (s.staffRole ?? s.StaffRole ?? '').toLowerCase().includes(q) ||
+            (s.competitionTypeName ?? s.CompetitionTypeName ?? '').toLowerCase().includes(q)
+        );
         if (cat)  list = list.filter(s => (s.category ?? s.Category ?? 'UG').toUpperCase() === cat);
         if (dept) list = list.filter(s => (s.department ?? s.Department ?? '').trim().toLowerCase() === dept);
         if (year) list = list.filter(s => String(s.year ?? s.Year ?? '') === year);
@@ -868,11 +916,131 @@ function initAdminApp() {
     const staffCancelBtn = document.getElementById('staffCancelBtn');
     const staffModalTitle = document.getElementById('staffModalTitle');
 
-    openAddStaffModalBtn?.addEventListener('click', () => {
+    async function ensureStaffAssignmentOptions(force = false) {
+        if (staffAssignmentOptionsLoaded && !force) {
+            return staffAssignmentOptions;
+        }
+        if (staffAssignmentOptionsPromise && !force) {
+            return staffAssignmentOptionsPromise;
+        }
+        staffAssignmentOptionsPromise = (async () => {
+            try {
+                const res = await adminFetch(`${API_BASE}/api/Admin/StaffAssignmentOptions?_=${Date.now()}`, { cache: 'no-store' });
+                if (res.ok) {
+                    const data = await res.json();
+                    staffAssignmentOptions = {
+                        sections: Array.isArray(data.sections) ? data.sections : [],
+                        years: Array.isArray(data.years) ? data.years : []
+                    };
+                    staffAssignmentOptionsLoaded = true;
+                }
+            } catch (err) {
+                console.error(err);
+            } finally {
+                staffAssignmentOptionsPromise = null;
+            }
+            return staffAssignmentOptions;
+        })();
+        return staffAssignmentOptionsPromise;
+    }
+
+    function populateStaffClassOptions(selectedSection = '', selectedYear = '') {
+        const secSel = document.getElementById('staffSection');
+        const yrSel = document.getElementById('staffYear');
+
+        const sectionMap = new Map();
+        (staffAssignmentOptions.sections || []).forEach(sec => {
+            const clean = String(sec || '').trim();
+            if (clean && !sectionMap.has(clean.toLowerCase())) sectionMap.set(clean.toLowerCase(), clean);
+        });
+        [...students, ...staff].forEach(item => {
+            const clean = String(item.section ?? item.Section ?? '').trim();
+            if (clean && !sectionMap.has(clean.toLowerCase())) sectionMap.set(clean.toLowerCase(), clean);
+        });
+        const cleanSelectedSec = String(selectedSection || '').trim();
+        if (cleanSelectedSec && !sectionMap.has(cleanSelectedSec.toLowerCase())) {
+            sectionMap.set(cleanSelectedSec.toLowerCase(), cleanSelectedSec);
+        }
+        const sortedSections = [...sectionMap.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+
+        if (secSel) {
+            const prevSec = cleanSelectedSec || secSel.value || '';
+            secSel.innerHTML = sortedSections.length
+                ? '<option value="">Select section...</option>' + sortedSections.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('')
+                : '<option value="">No sections available</option>';
+            if (prevSec) {
+                const matched = sortedSections.find(s => s.toLowerCase() === prevSec.toLowerCase());
+                secSel.value = matched || prevSec;
+            }
+        }
+
+        const yearSet = new Set();
+        (staffAssignmentOptions.years || []).forEach(y => {
+            const num = parseInt(y, 10);
+            if (!Number.isNaN(num) && num > 0) yearSet.add(num);
+        });
+        [...students, ...staff].forEach(item => {
+            const num = parseInt(item.year ?? item.Year ?? '', 10);
+            if (!Number.isNaN(num) && num > 0) yearSet.add(num);
+        });
+        if (typeof academicSemestersList !== 'undefined' && Array.isArray(academicSemestersList)) {
+            academicSemestersList.forEach(sem => {
+                const num = parseInt(sem.year ?? sem.Year ?? '', 10);
+                if (!Number.isNaN(num) && num > 0) yearSet.add(num);
+            });
+        }
+        const cleanSelectedYear = selectedYear ? parseInt(selectedYear, 10) : NaN;
+        if (!Number.isNaN(cleanSelectedYear) && cleanSelectedYear > 0) yearSet.add(cleanSelectedYear);
+        const sortedYears = [...yearSet].sort((a, b) => a - b);
+
+        if (yrSel) {
+            const prevYr = !Number.isNaN(cleanSelectedYear) ? String(cleanSelectedYear) : (yrSel.value || '');
+            yrSel.innerHTML = sortedYears.length
+                ? '<option value="">Select year...</option>' + sortedYears.map(y => `<option value="${y}">Year ${y}</option>`).join('')
+                : '<option value="">No years available</option>';
+            if (prevYr) yrSel.value = prevYr;
+        }
+    }
+
+    async function updateStaffRoleFields(preserveValues = false) {
+        const roleSel = document.getElementById('staffRole');
+        const classFields = document.getElementById('staffClassCoordinatorFields');
+        const eventFields = document.getElementById('staffEventCoordinatorFields');
+        const secSel = document.getElementById('staffSection');
+        const yrSel = document.getElementById('staffYear');
+        const compSel = document.getElementById('staffCompetitionType');
+        const role = roleSel?.value || 'Class Coordinator';
+
+        if (role === 'Event Coordinator') {
+            if (classFields) classFields.style.display = 'none';
+            if (eventFields) eventFields.style.display = '';
+            if (!preserveValues) {
+                if (secSel) secSel.value = '';
+                if (yrSel) yrSel.value = '';
+            }
+            await ensureCompetitionTypes();
+        } else {
+            if (classFields) classFields.style.display = '';
+            if (eventFields) eventFields.style.display = 'none';
+            if (!preserveValues && compSel) {
+                compSel.value = '';
+            }
+            await ensureStaffAssignmentOptions();
+            populateStaffClassOptions(preserveValues ? (secSel?.value || '') : '', preserveValues ? (yrSel?.value || '') : '');
+        }
+    }
+
+    document.getElementById('staffRole')?.addEventListener('change', () => {
+        updateStaffRoleFields(false);
+    });
+
+    openAddStaffModalBtn?.addEventListener('click', async () => {
         staffForm?.reset();
         staffIdEl.value = '';
         const catEl = document.getElementById('staffCategory');
         if (catEl) catEl.value = 'UG';
+        const roleEl = document.getElementById('staffRole');
+        if (roleEl) roleEl.value = 'Class Coordinator';
         const staffPasswordHint = document.getElementById('staffPasswordHint');
         if (staffPasswordHint) staffPasswordHint.textContent = '(required for new staff)';
         staffSubmitBtn.textContent = 'Add Staff';
@@ -880,6 +1048,7 @@ function initAdminApp() {
         const previewDiv = document.getElementById('staffCurrentSignaturePreview');
         if (previewDiv) previewDiv.style.display = 'none';
         openModal('staffModalOverlay');
+        await updateStaffRoleFields(false);
     });
 
     staffModalCloseBtn?.addEventListener('click', () => closeModal('staffModalOverlay'));
@@ -888,21 +1057,37 @@ function initAdminApp() {
         if (e.target === staffModalOverlay) closeModal('staffModalOverlay');
     });
 
-    function fillStaffForm(s) {
+    async function fillStaffForm(s) {
         staffIdEl.value = s.staffId ?? s.StaffId ?? '';
         document.getElementById('staffName').value = s.name ?? s.Name ?? '';
         document.getElementById('staffRollNumber').value = s.rollNumber ?? s.RollNumber ?? '';
         const catEl = document.getElementById('staffCategory');
         if (catEl) catEl.value = s.category ?? s.Category ?? 'UG';
         document.getElementById('staffDept').value = s.department ?? s.Department ?? '';
-        document.getElementById('staffSection').value = s.section ?? s.Section ?? '';
-        document.getElementById('staffYear').value = s.year ?? s.Year ?? '';
+        const existingRole = s.staffRole ?? s.StaffRole ?? 'Class Coordinator';
+        const roleEl = document.getElementById('staffRole');
+        if (roleEl) roleEl.value = (existingRole === 'Event Coordinator') ? 'Event Coordinator' : 'Class Coordinator';
         document.getElementById('staffEmail').value = s.email ?? s.Email ?? '';
         document.getElementById('staffPassword').value = '';
         const staffPasswordHint = document.getElementById('staffPasswordHint');
         if (staffPasswordHint) staffPasswordHint.textContent = '(leave blank to keep existing)';
         staffSubmitBtn.textContent = 'Update Staff';
         if (staffModalTitle) staffModalTitle.textContent = 'Edit Staff';
+
+        await updateStaffRoleFields(false);
+        if ((roleEl?.value || 'Class Coordinator') === 'Event Coordinator') {
+            const compSel = document.getElementById('staffCompetitionType');
+            const compId = s.competitionTypeId ?? s.CompetitionTypeId ?? '';
+            if (compSel && compId) compSel.value = String(compId);
+        } else {
+            const existingSec = s.section ?? s.Section ?? '';
+            const existingYear = s.year ?? s.Year ?? '';
+            populateStaffClassOptions(existingSec, existingYear);
+            const secSel = document.getElementById('staffSection');
+            const yrSel = document.getElementById('staffYear');
+            if (secSel && existingSec) secSel.value = existingSec;
+            if (yrSel && existingYear) yrSel.value = String(existingYear);
+        }
 
         // Show current signature preview if one exists
         const sigUrl = s.signatureUrl ?? s.DigitalSignature ?? null;
@@ -952,6 +1137,9 @@ function initAdminApp() {
         staffIdEl.value = '';
         const catEl = document.getElementById('staffCategory');
         if (catEl) catEl.value = 'UG';
+        const roleEl = document.getElementById('staffRole');
+        if (roleEl) roleEl.value = 'Class Coordinator';
+        updateStaffRoleFields(false);
         const staffPasswordHint = document.getElementById('staffPasswordHint');
         if (staffPasswordHint) staffPasswordHint.textContent = '(required for new staff)';
         staffSubmitBtn.textContent = 'Add Staff';
@@ -964,14 +1152,21 @@ function initAdminApp() {
         const id = staffIdEl.value;
         const isEdit = !!id;
 
-        const yearVal = document.getElementById('staffYear').value;
+        const staffRole = document.getElementById('staffRole')?.value || 'Class Coordinator';
+        const isEventCoordinator = staffRole === 'Event Coordinator';
+        const secVal = (document.getElementById('staffSection')?.value || '').trim();
+        const yearVal = document.getElementById('staffYear')?.value || '';
+        const compTypeVal = document.getElementById('staffCompetitionType')?.value || '';
+
         const payload = {
             name: document.getElementById('staffName').value.trim(),
             rollNumber: document.getElementById('staffRollNumber').value.trim(),
             category: document.getElementById('staffCategory')?.value || 'UG',
             department: document.getElementById('staffDept').value.trim(),
-            section: document.getElementById('staffSection').value.trim(),
-            year: yearVal ? parseInt(yearVal, 10) : null,
+            staffRole: staffRole,
+            section: isEventCoordinator ? null : secVal,
+            year: isEventCoordinator ? null : (yearVal ? parseInt(yearVal, 10) : null),
+            competitionTypeId: isEventCoordinator ? (compTypeVal ? parseInt(compTypeVal, 10) : null) : null,
             email: document.getElementById('staffEmail').value.trim(),
             password: document.getElementById('staffPassword').value
         };
@@ -983,6 +1178,22 @@ function initAdminApp() {
         if (!isEdit && !payload.password) {
             showToast('error', 'Password is required for a new staff member.');
             return;
+        }
+        if (isEventCoordinator) {
+            if (!competitionTypes.length) {
+                showToast('error', 'No competition types available. Please add a competition type in Settings → Event Type.');
+                return;
+            }
+            if (!payload.competitionTypeId) {
+                showToast('error', 'Please select a Competition Type for Event Coordinator.');
+                document.getElementById('staffCompetitionType')?.focus();
+                return;
+            }
+        } else {
+            if (!payload.section || !payload.year) {
+                showToast('error', 'Please select both Section and Year for Class Coordinator.');
+                return;
+            }
         }
 
         staffSubmitBtn.disabled = true;
@@ -1007,7 +1218,9 @@ function initAdminApp() {
             }
             if (!res.ok) {
                 const text = await res.text().catch(() => '');
-                showToast('error', text || 'Could not save staff.');
+                let msg = 'Could not save staff.';
+                try { const p = JSON.parse(text); if (p.message) msg = p.message; } catch { if (text && text.length < 180) msg = text; }
+                showToast('error', msg);
                 return;
             }
             const saved = await res.json().catch(() => null);
@@ -1037,11 +1250,16 @@ function initAdminApp() {
             staffIdEl.value = '';
             const catEl = document.getElementById('staffCategory');
             if (catEl) catEl.value = 'UG';
+            const roleEl = document.getElementById('staffRole');
+            if (roleEl) roleEl.value = 'Class Coordinator';
+            updateStaffRoleFields(false);
             const staffPasswordHint = document.getElementById('staffPasswordHint');
             if (staffPasswordHint) staffPasswordHint.textContent = '(required for new staff)';
             staffSubmitBtn.textContent = 'Add Staff';
             const previewDiv = document.getElementById('staffCurrentSignaturePreview');
             if (previewDiv) previewDiv.style.display = 'none';
+            staffAssignmentOptionsLoaded = false;
+            competitionTypesLoaded = false;
             loadStaff();
         } catch (err) {
             console.error(err);
@@ -1831,6 +2049,9 @@ function initAdminApp() {
     }
 
     async function loadEvents() {
+        if (!competitionTypesLoaded) {
+            await ensureCompetitionTypes();
+        }
         try {
             const res = await adminFetch(`${API_BASE}/api/Events?_=${Date.now()}`, { cache: 'no-store' });
             events = res.ok ? await res.json() : [];
@@ -1848,13 +2069,17 @@ function initAdminApp() {
         const tbody = document.getElementById('eventsTableBody');
         if (!tbody) return;
         if (!list.length) {
-            tbody.innerHTML = '<tr><td colspan="7" class="table-empty">No events yet.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="8" class="table-empty">No events yet.</td></tr>';
             return;
         }
         tbody.innerHTML = list.map(ev => {
             const id = ev.id ?? ev.Id;
             const active = (ev.isActive ?? ev.IsActive) !== false;
             const statusInfo = getEventStatus(ev);
+            const compTypeName = ev.competitionTypeName ?? ev.CompetitionTypeName ?? '';
+            const compTypeHtml = compTypeName
+                ? `<span class="competition-type-pill">${esc(compTypeName)}</span>`
+                : `<span class="competition-type-empty">Not specified</span>`;
             const toggleSwitch = `<button type="button" class="account-toggle-switch ${active ? 'active' : 'inactive'}" data-toggle-id="${id}" data-role="event" title="Event Status: ${active ? 'Active (ON)' : 'Deactivated (OFF)'}. Click to turn ${active ? 'OFF' : 'ON'}"><span class="toggle-slider"></span><span class="toggle-text">${active ? 'ON' : 'OFF'}</span></button>`;
             return `
             <tr>
@@ -1862,6 +2087,7 @@ function initAdminApp() {
                 <td>${esc(ev.collegeName ?? ev.CollegeName)}</td>
                 <td>${fmtOdDate(ev.startingDate ?? ev.StartingDate)}</td>
                 <td>${fmtOdDate(ev.deadlineDate ?? ev.DeadlineDate)}</td>
+                <td>${compTypeHtml}</td>
                 <td><span class="${statusInfo.badgeClass}">${statusInfo.label}</span></td>
                 <td>${toggleSwitch}</td>
                 <td>
@@ -1883,7 +2109,8 @@ function initAdminApp() {
         if (!q) { renderEvents(events); return; }
         renderEvents(events.filter(ev =>
             (ev.eventName ?? ev.EventName ?? '').toLowerCase().includes(q) ||
-            (ev.collegeName ?? ev.CollegeName ?? '').toLowerCase().includes(q)
+            (ev.collegeName ?? ev.CollegeName ?? '').toLowerCase().includes(q) ||
+            (ev.competitionTypeName ?? ev.CompetitionTypeName ?? '').toLowerCase().includes(q)
         ));
     });
 
@@ -1908,10 +2135,13 @@ function initAdminApp() {
         }
     });
 
-    function fillEventForm(ev) {
+    async function fillEventForm(ev) {
+        await ensureCompetitionTypes();
         eventIdEl.value = ev.id ?? ev.Id ?? '';
         document.getElementById('eventInputName').value = ev.eventName ?? ev.EventName ?? '';
         document.getElementById('eventCollegeName').value = ev.collegeName ?? ev.CollegeName ?? '';
+        const compSel = document.getElementById('eventCompetitionType');
+        if (compSel) compSel.value = (ev.competitionTypeId ?? ev.CompetitionTypeId ?? '') ? String(ev.competitionTypeId ?? ev.CompetitionTypeId) : '';
         document.getElementById('eventStartingDate').value = ev.startingDate ? String(ev.startingDate).slice(0, 10) : '';
         document.getElementById('eventDeadlineDate').value = ev.deadlineDate ? String(ev.deadlineDate).slice(0, 10) : '';
         if (eventSubmitBtn) eventSubmitBtn.textContent = 'Update Event';
@@ -1922,6 +2152,8 @@ function initAdminApp() {
     document.getElementById('eventResetBtn')?.addEventListener('click', () => {
         eventForm.reset();
         eventIdEl.value = '';
+        const compSel = document.getElementById('eventCompetitionType');
+        if (compSel) compSel.value = '';
         if (eventSubmitBtn) eventSubmitBtn.textContent = 'Add Event';
         if (eventFormTitle) eventFormTitle.textContent = 'Add Event';
     });
@@ -1931,15 +2163,22 @@ function initAdminApp() {
         const id = eventIdEl.value;
         const isEdit = !!id;
 
+        const compTypeVal = document.getElementById('eventCompetitionType')?.value || '';
         const payload = {
             eventName: document.getElementById('eventInputName').value.trim(),
             collegeName: document.getElementById('eventCollegeName').value.trim(),
+            competitionTypeId: compTypeVal ? parseInt(compTypeVal, 10) : null,
             startingDate: document.getElementById('eventStartingDate').value,
             deadlineDate: document.getElementById('eventDeadlineDate').value
         };
 
         if (!payload.eventName || !payload.collegeName || !payload.startingDate || !payload.deadlineDate) {
             showToast('error', 'Please fill all required fields.');
+            return;
+        }
+        if (!payload.competitionTypeId) {
+            showToast('error', 'Please select a Competition Type.');
+            document.getElementById('eventCompetitionType')?.focus();
             return;
         }
         if (payload.startingDate > payload.deadlineDate) {
@@ -1980,6 +2219,7 @@ function initAdminApp() {
             eventIdEl.value = '';
             if (eventSubmitBtn) eventSubmitBtn.textContent = 'Add Event';
             if (eventFormTitle) eventFormTitle.textContent = 'Add Event';
+            competitionTypesLoaded = false;
             loadEvents();
         } catch (err) {
             console.error(err);
@@ -2662,7 +2902,284 @@ function initAdminApp() {
 
         loadAcademicSemesters();
         checkPromoteCount();
+        ensureCompetitionTypes();
     }
+
+    // ============================================
+    // COMPETITION TYPES (SETTINGS -> EVENT TYPE)
+    // ============================================
+    function showCompetitionTypesAlert(type, msg) {
+        const el = document.getElementById('competitionTypesAlert');
+        if (!el) return;
+        el.className = `form-inline-alert active ${type === 'error' ? 'error' : 'success'}`;
+        el.textContent = msg;
+    }
+
+    function clearCompetitionTypesAlert() {
+        const el = document.getElementById('competitionTypesAlert');
+        if (!el) return;
+        el.className = 'form-inline-alert';
+        el.textContent = '';
+    }
+
+    function setCompetitionTypeFormMsg(type, msg) {
+        const el = document.getElementById('competitionTypeFormMsg');
+        if (!el) return;
+        if (!msg) {
+            el.style.display = 'none';
+            el.className = 'field-hint-msg';
+            el.textContent = '';
+            return;
+        }
+        el.style.display = 'block';
+        el.className = `field-hint-msg ${type === 'error' ? 'field-hint-error' : ''}`;
+        el.textContent = msg;
+    }
+
+    function populateCompetitionTypeDropdowns() {
+        const eventSel = document.getElementById('eventCompetitionType');
+        const eventHint = document.getElementById('eventCompetitionTypeHint');
+        const staffSel = document.getElementById('staffCompetitionType');
+        const staffEmptyMsg = document.getElementById('staffCompetitionTypeEmptyMsg');
+
+        const optionsHtml = '<option value="">Select competition type...</option>' +
+            competitionTypes.map(ct => `<option value="${ct.id ?? ct.Id}">${esc(ct.name ?? ct.Name)}</option>`).join('');
+
+        if (eventSel) {
+            const prev = eventSel.value;
+            eventSel.innerHTML = competitionTypes.length ? optionsHtml : '<option value="">No competition types available</option>';
+            if (prev && competitionTypes.some(ct => String(ct.id ?? ct.Id) === String(prev))) {
+                eventSel.value = prev;
+            }
+        }
+        if (eventHint) {
+            if (!competitionTypes.length) {
+                eventHint.textContent = 'No competition types available. Please add one in Settings → Event Type.';
+                eventHint.className = 'field-hint-msg field-hint-warning';
+                eventHint.style.display = 'block';
+            } else {
+                eventHint.style.display = 'none';
+                eventHint.textContent = '';
+            }
+        }
+
+        if (staffSel) {
+            const prev = staffSel.value;
+            staffSel.innerHTML = competitionTypes.length ? optionsHtml : '<option value="">No competition types available</option>';
+            if (prev && competitionTypes.some(ct => String(ct.id ?? ct.Id) === String(prev))) {
+                staffSel.value = prev;
+            }
+        }
+        if (staffEmptyMsg) {
+            staffEmptyMsg.style.display = competitionTypes.length ? 'none' : 'block';
+        }
+    }
+
+    async function ensureCompetitionTypes(force = false) {
+        if (competitionTypesLoaded && !force) {
+            populateCompetitionTypeDropdowns();
+            renderCompetitionTypes();
+            return competitionTypes;
+        }
+        if (competitionTypesPromise && !force) {
+            return competitionTypesPromise;
+        }
+        competitionTypesPromise = (async () => {
+            try {
+                const res = await adminFetch(`${API_BASE}/api/Settings/CompetitionTypes?_=${Date.now()}`, { cache: 'no-store' });
+                competitionTypes = res.ok ? await res.json() : [];
+                competitionTypesLoaded = true;
+            } catch (err) {
+                console.error(err);
+                competitionTypes = [];
+                showToast('error', 'Failed to load competition types.');
+            } finally {
+                competitionTypesPromise = null;
+            }
+            populateCompetitionTypeDropdowns();
+            renderCompetitionTypes();
+            return competitionTypes;
+        })();
+        return competitionTypesPromise;
+    }
+
+    function renderCompetitionTypes() {
+        const tbody = document.getElementById('competitionTypesTableBody');
+        const countEl = document.getElementById('competitionTypesCount');
+        if (countEl) countEl.textContent = String(competitionTypes.length);
+        if (!tbody) return;
+
+        const q = (document.getElementById('competitionTypesSearch')?.value ?? '').trim().toLowerCase();
+        const filtered = q
+            ? competitionTypes.filter(ct => (ct.name ?? ct.Name ?? '').toLowerCase().includes(q))
+            : competitionTypes;
+
+        if (!filtered.length) {
+            tbody.innerHTML = competitionTypes.length
+                ? '<tr><td colspan="3" class="table-empty">No competition types match your search.</td></tr>'
+                : '<tr><td colspan="3" class="table-empty">No competition types added yet.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = filtered.map(ct => {
+            const id = ct.id ?? ct.Id;
+            const name = ct.name ?? ct.Name ?? '';
+            const evCount = ct.eventCount ?? ct.EventCount ?? 0;
+            const stCount = ct.staffCount ?? ct.StaffCount ?? 0;
+            const usageParts = [];
+            if (evCount > 0) usageParts.push(`${evCount} event${evCount === 1 ? '' : 's'}`);
+            if (stCount > 0) usageParts.push(`${stCount} staff`);
+            const usageText = usageParts.length ? usageParts.join(', ') : 'Unused';
+            return `
+            <tr>
+                <td><b>${esc(name)}</b></td>
+                <td><span class="comp-type-usage-badge">${esc(usageText)}</span></td>
+                <td>
+                    <div class="row-actions" style="justify-content:flex-end;">
+                        <button type="button" class="row-btn edit-btn" title="Edit" data-id="${id}">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>
+                        </button>
+                        <button type="button" class="row-btn delete-btn" title="Delete" data-id="${id}">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0-1 14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2L4 6"/></svg>
+                        </button>
+                    </div>
+                </td>
+            </tr>`;
+        }).join('');
+    }
+
+    function resetCompetitionTypeForm() {
+        const form = document.getElementById('competitionTypeForm');
+        const idEl = document.getElementById('competitionTypeId');
+        const titleEl = document.getElementById('competitionTypeFormTitle');
+        const submitBtn = document.getElementById('competitionTypeSubmitBtn');
+        const cancelBtn = document.getElementById('competitionTypeCancelBtn');
+        form?.reset();
+        if (idEl) idEl.value = '';
+        if (titleEl) titleEl.textContent = 'Add Competition Type';
+        if (submitBtn) submitBtn.textContent = 'Add';
+        if (cancelBtn) cancelBtn.textContent = 'Clear';
+        setCompetitionTypeFormMsg('', '');
+    }
+
+    document.getElementById('competitionTypesSearch')?.addEventListener('input', renderCompetitionTypes);
+    document.getElementById('competitionTypeCancelBtn')?.addEventListener('click', () => {
+        resetCompetitionTypeForm();
+        clearCompetitionTypesAlert();
+    });
+
+    document.getElementById('competitionTypesTableBody')?.addEventListener('click', (e) => {
+        const id = e.target.closest('[data-id]')?.dataset.id;
+        if (!id) return;
+        const ct = competitionTypes.find(c => String(c.id ?? c.Id) === String(id));
+        if (!ct) return;
+
+        if (e.target.closest('.delete-btn')) {
+            askDelete('competitionType', id, `competition type "${ct.name ?? ct.Name}"`);
+            return;
+        }
+        if (e.target.closest('.edit-btn')) {
+            clearCompetitionTypesAlert();
+            setCompetitionTypeFormMsg('', '');
+            const idEl = document.getElementById('competitionTypeId');
+            const nameEl = document.getElementById('competitionTypeNameInput');
+            const titleEl = document.getElementById('competitionTypeFormTitle');
+            const submitBtn = document.getElementById('competitionTypeSubmitBtn');
+            const cancelBtn = document.getElementById('competitionTypeCancelBtn');
+            if (idEl) idEl.value = String(ct.id ?? ct.Id);
+            if (nameEl) {
+                nameEl.value = ct.name ?? ct.Name ?? '';
+                nameEl.focus();
+            }
+            if (titleEl) titleEl.textContent = 'Edit Competition Type';
+            if (submitBtn) submitBtn.textContent = 'Update';
+            if (cancelBtn) cancelBtn.textContent = 'Cancel';
+        }
+    });
+
+    document.getElementById('competitionTypeForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        clearCompetitionTypesAlert();
+        setCompetitionTypeFormMsg('', '');
+
+        const idEl = document.getElementById('competitionTypeId');
+        const nameEl = document.getElementById('competitionTypeNameInput');
+        const submitBtn = document.getElementById('competitionTypeSubmitBtn');
+        const id = idEl?.value ? parseInt(idEl.value, 10) : null;
+        const isEdit = !!id;
+        const cleanName = (nameEl?.value || '').trim();
+
+        if (!cleanName) {
+            setCompetitionTypeFormMsg('error', 'Competition type name is required.');
+            showToast('error', 'Competition type name is required.');
+            nameEl?.focus();
+            return;
+        }
+
+        const duplicate = competitionTypes.some(ct => {
+            const ctId = ct.id ?? ct.Id;
+            const ctName = (ct.name ?? ct.Name ?? '').trim().toLowerCase();
+            return ctName === cleanName.toLowerCase() && (!isEdit || ctId !== id);
+        });
+        if (duplicate) {
+            const dupMsg = `Competition type "${cleanName}" already exists.`;
+            setCompetitionTypeFormMsg('error', dupMsg);
+            showToast('error', dupMsg);
+            nameEl?.focus();
+            return;
+        }
+
+        if (submitBtn) submitBtn.disabled = true;
+        try {
+            const url = isEdit
+                ? `${API_BASE}/api/Settings/CompetitionTypes/${id}`
+                : `${API_BASE}/api/Settings/CompetitionTypes`;
+            const res = await adminFetch(url, {
+                method: isEdit ? 'PUT' : 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: cleanName })
+            });
+
+            if (!res.ok) {
+                const text = await res.text().catch(() => '');
+                let msg = 'Could not save competition type.';
+                try { const p = JSON.parse(text); if (p.message) msg = p.message; } catch { if (text && text.length < 180) msg = text; }
+                setCompetitionTypeFormMsg('error', msg);
+                showToast('error', msg);
+                return;
+            }
+
+            const data = await res.json().catch(() => null);
+            const savedCt = data?.competitionType;
+            const successMsg = data?.message || (isEdit ? 'Competition type updated.' : 'Competition type added.');
+            showToast('success', successMsg);
+            showCompetitionTypesAlert('success', successMsg);
+            resetCompetitionTypeForm();
+
+            if (isEdit && savedCt) {
+                const updatedName = savedCt.name ?? savedCt.Name ?? cleanName;
+                events.forEach(ev => {
+                    if (String(ev.competitionTypeId ?? ev.CompetitionTypeId ?? '') === String(id)) {
+                        ev.competitionTypeName = updatedName;
+                    }
+                });
+                staff.forEach(st => {
+                    if (String(st.competitionTypeId ?? st.CompetitionTypeId ?? '') === String(id)) {
+                        st.competitionTypeName = updatedName;
+                    }
+                });
+                renderEvents(events);
+                renderStaff(staff);
+            }
+
+            await ensureCompetitionTypes(true);
+        } catch (err) {
+            console.error(err);
+            showToast('error', 'Network error saving competition type.');
+        } finally {
+            if (submitBtn) submitBtn.disabled = false;
+        }
+    });
 
     function setCalColorField(pickerId, textId, val) {
         const picker = document.getElementById(pickerId);
@@ -2852,6 +3369,7 @@ function initAdminApp() {
                     const res = await adminFetch(`${API_BASE}/api/Settings/Academic/${id}`, { method: 'DELETE' });
                     if (res.ok) {
                         showToast('success', 'Academic semester deleted.');
+                        staffAssignmentOptionsLoaded = false;
                         loadAcademicSemesters();
                     } else {
                         const t = await res.text();
@@ -2947,6 +3465,7 @@ function initAdminApp() {
 
             showToast('success', 'Academic semester configuration added.');
             document.getElementById('academicSemesterForm').reset();
+            staffAssignmentOptionsLoaded = false;
             loadAcademicSemesters();
         } catch (err) {
             console.error(err);

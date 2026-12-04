@@ -147,6 +147,10 @@
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 10v6M2 10l10-5 10 5-10 5-10-5z"/><path d="M6 12v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5"/></svg>
                             Academic Config
                         </button>
+                        <button class="admin-nav-child" data-tab="settings" data-settings-subtab="eventType">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                            Event Type
+                        </button>
                     </div>
                 </div>
 
@@ -311,11 +315,11 @@
                             <table class="admin-table">
                                 <thead>
                                     <tr>
-                                        <th>Name</th><th>Roll No.</th><th>Category</th><th>Dept</th><th>Sec</th><th>Year</th><th>Email</th><th>Status</th><th></th>
+                                        <th>Name</th><th>Roll No.</th><th>Role</th><th>Category</th><th>Dept</th><th>Sec</th><th>Year</th><th>Email</th><th>Status</th><th></th>
                                     </tr>
                                 </thead>
                                 <tbody id="staffTableBody">
-                                    <tr><td colspan="9" class="table-empty">Loading...</td></tr>
+                                    <tr><td colspan="10" class="table-empty">Loading...</td></tr>
                                 </tbody>
                             </table>
                         </div>
@@ -554,6 +558,13 @@
                             <label>College Name / Venue</label>
                             <input type="text" id="eventCollegeName" required placeholder="e.g. IIT Madras">
                         </div>
+                        <div class="form-row">
+                            <label for="eventCompetitionType">Competition Type</label>
+                            <select id="eventCompetitionType" class="admin-modal-select" required>
+                                <option value="">Select competition type...</option>
+                            </select>
+                            <small id="eventCompetitionTypeHint" class="field-hint-msg" style="display:none;"></small>
+                        </div>
                         <div class="form-row two-col">
                             <div>
                                 <label>Starting Date</label>
@@ -574,17 +585,17 @@
                 <div class="admin-card list-card">
                     <div class="list-card-header">
                         <h2>All Events <span class="page-total-badge" id="eventsPageTotal"></span></h2>
-                        <input type="text" class="admin-search" id="eventsSearch" placeholder="Search event / college...">
+                        <input type="text" class="admin-search" id="eventsSearch" placeholder="Search event / college / type...">
                     </div>
                     <div class="table-wrap">
                         <table class="admin-table">
                             <thead>
                                 <tr>
-                                    <th>Event Name</th><th>College</th><th>Start Date</th><th>Deadline</th><th>Status</th><th>Active / Inactive</th><th></th>
+                                    <th>Event Name</th><th>College</th><th>Start Date</th><th>Deadline</th><th>Competition Type</th><th>Status</th><th>Active / Inactive</th><th></th>
                                 </tr>
                             </thead>
                             <tbody id="eventsTableBody">
-                                <tr><td colspan="7" class="table-empty">Loading...</td></tr>
+                                <tr><td colspan="8" class="table-empty">Loading...</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -824,6 +835,54 @@
                     </form>
                     </div>
                 </div>
+
+            <!-- Settings Subtab 4: Event Type (Competition Types) -->
+            <div id="subtabViewSettingsEventType" style="display:none;">
+                <div class="event-type-grid">
+                    <!-- LEFT: Saved Competition Types -->
+                    <div class="admin-card list-card">
+                        <div class="list-card-header">
+                            <h2>Saved Competition Types <span class="page-total-badge" id="competitionTypesCount">0</span></h2>
+                            <input type="text" class="admin-search" id="competitionTypesSearch" placeholder="Search competition types...">
+                        </div>
+                        <div id="competitionTypesAlert" class="form-inline-alert" role="alert"></div>
+                        <div class="table-wrap">
+                            <table class="admin-table">
+                                <thead>
+                                    <tr>
+                                        <th>Competition Type</th>
+                                        <th>Usage</th>
+                                        <th style="text-align:right;">Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="competitionTypesTableBody">
+                                    <tr><td colspan="3" class="table-empty">Loading competition types...</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- RIGHT: Add / Edit Competition Type Form -->
+                    <div class="admin-card form-card">
+                        <h2 id="competitionTypeFormTitle">Add Competition Type</h2>
+                        <p style="font-size:0.84rem;color:var(--surface-400);margin-bottom:16px;">
+                            Manage competition types used across Events and Staff Coordinator assignments.
+                        </p>
+                        <form id="competitionTypeForm" class="admin-form" novalidate>
+                            <input type="hidden" id="competitionTypeId" value="">
+                            <div class="form-row">
+                                <label for="competitionTypeNameInput">Competition Type Name</label>
+                                <input type="text" id="competitionTypeNameInput" maxlength="150" required placeholder="e.g. Technical Symposium, Hackathon">
+                                <small id="competitionTypeFormMsg" class="field-hint-msg" style="display:none;"></small>
+                            </div>
+                            <div class="form-actions">
+                                <button type="button" class="btn-secondary" id="competitionTypeCancelBtn">Clear</button>
+                                <button type="submit" class="btn-primary" id="competitionTypeSubmitBtn">Add</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
         </section>
 
         <!-- Promotion Confirmation Modal -->
@@ -995,17 +1054,39 @@
             </div>
             <div class="form-row two-col">
                 <div>
-                    <label>Department</label>
+                    <label for="staffDept">Department</label>
                     <input type="text" id="staffDept" list="deptList" required placeholder="e.g. CSE">
                 </div>
                 <div>
-                    <label>Section</label>
-                    <input type="text" id="staffSection" placeholder="e.g. A">
+                    <label for="staffRole">Role</label>
+                    <select id="staffRole" class="admin-modal-select" required>
+                        <option value="Class Coordinator">Class Coordinator</option>
+                        <option value="Event Coordinator">Event Coordinator</option>
+                    </select>
                 </div>
             </div>
-            <div class="form-row">
-                <label>Year (Class Advisor Year)</label>
-                <input type="number" id="staffYear" min="1" max="5" placeholder="e.g. 2">
+            <div id="staffClassCoordinatorFields" class="form-row two-col">
+                <div>
+                    <label for="staffSection">Section</label>
+                    <select id="staffSection" class="admin-modal-select">
+                        <option value="">Select section...</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="staffYear">Year</label>
+                    <select id="staffYear" class="admin-modal-select">
+                        <option value="">Select year...</option>
+                    </select>
+                </div>
+            </div>
+            <div id="staffEventCoordinatorFields" class="form-row" style="display:none;">
+                <label for="staffCompetitionType">Competition Type</label>
+                <select id="staffCompetitionType" class="admin-modal-select">
+                    <option value="">Select competition type...</option>
+                </select>
+                <small id="staffCompetitionTypeEmptyMsg" class="field-hint-msg field-hint-warning" style="display:none;">
+                    No competition types available. Please add a competition type in Settings → Event Type.
+                </small>
             </div>
             <div class="form-row">
                 <label>Email</label>

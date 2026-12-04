@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
 
 namespace OnlineOD.Models
 {
@@ -22,5 +23,10 @@ namespace OnlineOD.Models
         public DateTime CreatedAt { get; set; } = DateTime.Now;
 
         public bool IsActive { get; set; } = true;
+
+        public int? CompetitionTypeId { get; set; }
+
+        [ForeignKey(nameof(CompetitionTypeId))]
+        public CompetitionType? CompetitionType { get; set; }
     }
 }

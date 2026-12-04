@@ -18,13 +18,17 @@ namespace OnlineOD.Service
         // this will get all the staff details from my database
         public async Task<List<Staff>> GetAllStaffAsync()
         {
-            return await _context.Staffs.ToListAsync();
+            return await _context.Staffs
+                .Include(s => s.CompetitionType)
+                .ToListAsync();
         }
 
         // this will get the staff details by id from my database
         public async Task<Staff> GetStaffByIdAsync(int id)
         {
-            return await _context.Staffs.FindAsync(id);
+            return await _context.Staffs
+                .Include(s => s.CompetitionType)
+                .FirstOrDefaultAsync(s => s.StaffId == id);
         }
 
         // this will add the staff details to my database
@@ -51,6 +55,9 @@ namespace OnlineOD.Service
             existing.Department = staff.Department;
             existing.Section = staff.Section;
             existing.Year = staff.Year;
+            existing.StaffRole = staff.StaffRole;
+            existing.CompetitionTypeId = staff.CompetitionTypeId;
+            existing.Category = string.IsNullOrWhiteSpace(staff.Category) ? (existing.Category ?? "UG") : staff.Category;
             existing.Email = staff.Email;
             if (!string.IsNullOrWhiteSpace(staff.Password) && staff.Password != existing.Password)
             {
@@ -126,6 +133,11 @@ namespace OnlineOD.Service
             }
 
             return null;
+        }
+
+        public async Task<CompetitionType?> GetCompetitionTypeByIdAsync(int id)
+        {
+            return await _context.CompetitionTypes.AsNoTracking().FirstOrDefaultAsync(c => c.Id == id);
         }
 
     }

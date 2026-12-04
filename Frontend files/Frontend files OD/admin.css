@@ -1499,3 +1499,180 @@ button#btnResetHod:hover {
     .admin-body-layout { flex-direction: column !important; }
     .admin-main { padding: 16px !important; height: auto !important; overflow-y: visible !important; }
 }
+
+/* ── Event Type Settings, Competition Type Badges & Staff Role Fields ── */
+.event-type-grid {
+    display: grid;
+    grid-template-columns: 1fr 360px;
+    gap: 22px;
+    align-items: start;
+}
+@media (max-width: 900px) {
+    .event-type-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.admin-form select {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: var(--radius-md);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: #0f172a;
+    color: #f8fafc;
+    font-size: 0.85rem;
+    font-family: var(--font-family);
+}
+.admin-form select:focus {
+    outline: none;
+    border-color: var(--primary-500);
+}
+
+.competition-type-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    background: rgba(99, 102, 241, 0.16);
+    color: #c7d2fe;
+    border: 1px solid rgba(99, 102, 241, 0.35);
+    white-space: nowrap;
+}
+[data-theme="light"] .competition-type-pill {
+    background: #eef2ff;
+    color: #3730a3;
+    border-color: #c7d2fe;
+}
+
+.competition-type-empty {
+    font-size: 0.76rem;
+    color: var(--surface-400);
+    font-style: italic;
+    white-space: nowrap;
+}
+[data-theme="light"] .competition-type-empty {
+    color: #64748b;
+}
+
+.staff-role-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 9px;
+    border-radius: 6px;
+    font-size: 0.73rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.staff-role-badge.role-class {
+    background: rgba(16, 185, 129, 0.15);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.32);
+}
+.staff-role-badge.role-event {
+    background: rgba(139, 92, 246, 0.16);
+    color: #ddd6fe;
+    border: 1px solid rgba(139, 92, 246, 0.35);
+}
+[data-theme="light"] .staff-role-badge.role-class {
+    background: #ecfdf5;
+    color: #047857;
+    border-color: #a7f3d0;
+}
+[data-theme="light"] .staff-role-badge.role-event {
+    background: #f5f3ff;
+    color: #5b21b6;
+    border-color: #ddd6fe;
+}
+
+.staff-assignment-sub {
+    margin-top: 4px;
+    font-size: 0.74rem;
+    color: #cbd5e1;
+}
+[data-theme="light"] .staff-assignment-sub {
+    color: #475569;
+}
+
+.field-hint-msg {
+    display: block;
+    margin-top: 6px;
+    font-size: 0.76rem;
+    line-height: 1.4;
+    color: var(--surface-400);
+}
+.field-hint-msg.field-hint-warning {
+    color: #fbbf24;
+    background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.3);
+    border-radius: var(--radius-md);
+    padding: 8px 10px;
+}
+.field-hint-msg.field-hint-error {
+    color: #fca5a5;
+    background: rgba(239, 68, 68, 0.12);
+    border: 1px solid rgba(239, 68, 68, 0.3);
+    border-radius: var(--radius-md);
+    padding: 8px 10px;
+}
+[data-theme="light"] .field-hint-msg {
+    color: #475569;
+}
+[data-theme="light"] .field-hint-msg.field-hint-warning {
+    color: #92400e;
+    background: #fffbeb;
+    border-color: #fcd34d;
+}
+[data-theme="light"] .field-hint-msg.field-hint-error {
+    color: #b91c1c;
+    background: #fef2f2;
+    border-color: #fecaca;
+}
+
+.form-inline-alert {
+    margin-bottom: 14px;
+    padding: 10px 12px;
+    border-radius: var(--radius-md);
+    font-size: 0.82rem;
+    line-height: 1.45;
+    display: none;
+}
+.form-inline-alert.active {
+    display: block;
+}
+.form-inline-alert.error {
+    background: rgba(239, 68, 68, 0.14);
+    border: 1px solid rgba(239, 68, 68, 0.35);
+    color: #fca5a5;
+}
+.form-inline-alert.success {
+    background: rgba(16, 185, 129, 0.14);
+    border: 1px solid rgba(16, 185, 129, 0.35);
+    color: #6ee7b7;
+}
+[data-theme="light"] .form-inline-alert.error {
+    background: #fef2f2;
+    border-color: #fecaca;
+    color: #991b1b;
+}
+[data-theme="light"] .form-inline-alert.success {
+    background: #ecfdf5;
+    border-color: #a7f3d0;
+    color: #065f46;
+}
+
+.comp-type-usage-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    background: rgba(148, 163, 184, 0.14);
+    color: #cbd5e1;
+    margin-left: 8px;
+}
+[data-theme="light"] .comp-type-usage-badge {
+    background: #f1f5f9;
+    color: #475569;
+}
