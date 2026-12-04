@@ -87,6 +87,7 @@ namespace OnlineOD.Service
                 return null;
 
             var staff = await _context.Staffs
+                .Include(s => s.CompetitionType)
                 .FirstOrDefaultAsync(s => s.Name == username || s.RollNumber == username);
 
             if (staff == null || string.IsNullOrEmpty(staff.Password))

@@ -72,6 +72,35 @@ namespace OnlineOD.Service
                             registerNumbers: job.RegisterNumbers,
                             collegeIndustry: job.CollegeIndustry,
                             startTime: job.StartTime,
+                            endTime: job.EndTime,
+                            competitionType: job.CompetitionType ?? "",
+                            yearSection: job.YearSection ?? "",
+                            isEventCoordinator: job.IsEventCoordinatorRecipient
+                        );
+                    }
+                    else if (job.Type == "EventCoordinatorAck")
+                    {
+                        await emailService.SendEventCoordinatorAckEmailAsync(
+                            toEmail: job.ToEmail,
+                            staffName: job.StaffName,
+                            studentName: job.StudentName,
+                            registerNumber: job.RegisterNumber,
+                            department: job.Department,
+                            yearSection: job.YearSection ?? "",
+                            competitionType: job.CompetitionType ?? "",
+                            eventName: job.EventName,
+                            fromDate: job.FromDate,
+                            toDate: job.ToDate,
+                            odId: job.OdId,
+                            eventCoordinatorName: job.EventCoordinatorName ?? "Event Coordinator",
+                            ackStatus: job.EventCoordinatorStatus ?? "Approved",
+                            ackDateTime: job.EventCoordinatorActionDate ?? "",
+                            remarks: job.EventCoordinatorRemarks ?? "",
+                            isGroup: job.IsGroup,
+                            groupName: job.GroupName,
+                            registerNumbers: job.RegisterNumbers,
+                            collegeIndustry: job.CollegeIndustry,
+                            startTime: job.StartTime,
                             endTime: job.EndTime
                         );
                     }
@@ -92,7 +121,14 @@ namespace OnlineOD.Service
                             registerNumbers: job.RegisterNumbers,
                             collegeIndustry: job.CollegeIndustry,
                             startTime: job.StartTime,
-                            endTime: job.EndTime
+                            endTime: job.EndTime,
+                            competitionType: job.CompetitionType ?? "",
+                            yearSection: job.YearSection ?? "",
+                            eventCoordinatorStatus: job.EventCoordinatorStatus,
+                            eventCoordinatorName: job.EventCoordinatorName,
+                            staffOverrideUsed: job.StaffOverrideUsed,
+                            staffOverrideByName: job.StaffOverrideByName,
+                            staffOverrideReason: job.StaffOverrideReason
                         );
                     }
                     else if (job.Type == "ContactAdmin")

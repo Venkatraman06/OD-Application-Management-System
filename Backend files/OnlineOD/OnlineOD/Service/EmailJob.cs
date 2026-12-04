@@ -2,7 +2,7 @@ namespace OnlineOD.Service
 {
     public class EmailJob
     {
-        public string Type { get; set; } = string.Empty; // "Submission", "Approval", "ContactAdmin"
+        public string Type { get; set; } = string.Empty; // "Submission", "Approval", "EventCoordinatorAck", "ContactAdmin"
         public string ToEmail { get; set; } = string.Empty;
         public string StaffName { get; set; } = string.Empty;
         public string StudentName { get; set; } = string.Empty;
@@ -24,6 +24,16 @@ namespace OnlineOD.Service
         public string Dob { get; set; } = string.Empty;
         public string Password { get; set; } = string.Empty;
         public string Message { get; set; } = string.Empty;
+        public string? CompetitionType { get; set; }
+        public string? YearSection { get; set; }
+        public bool IsEventCoordinatorRecipient { get; set; } = false;
+        public string? EventCoordinatorName { get; set; }
+        public string? EventCoordinatorStatus { get; set; }
+        public string? EventCoordinatorActionDate { get; set; }
+        public string? EventCoordinatorRemarks { get; set; }
+        public bool StaffOverrideUsed { get; set; } = false;
+        public string? StaffOverrideByName { get; set; }
+        public string? StaffOverrideReason { get; set; }
         public int RetryCount { get; set; } = 0;
     }
 }

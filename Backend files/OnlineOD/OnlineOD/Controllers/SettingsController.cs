@@ -358,18 +358,21 @@ namespace OnlineOD.Controllers
 
             var eventCount = await _context.Events.CountAsync(e => e.CompetitionTypeId == id);
             var staffCount = await _context.Staffs.CountAsync(s => s.CompetitionTypeId == id);
+            var odCount = await _context.OdApplies.CountAsync(o => o.CompetitionTypeId == id);
 
-            if (eventCount > 0 || staffCount > 0)
+            if (eventCount > 0 || staffCount > 0 || odCount > 0)
             {
                 var refs = new List<string>();
                 if (eventCount > 0) refs.Add($"{eventCount} event{(eventCount == 1 ? "" : "s")}");
                 if (staffCount > 0) refs.Add($"{staffCount} staff assignment{(staffCount == 1 ? "" : "s")}");
+                if (odCount > 0) refs.Add($"{odCount} OD application{(odCount == 1 ? "" : "s")}");
 
                 return Conflict(new
                 {
                     message = $"Cannot delete '{existing.Name}' because it is currently used by {string.Join(" and ", refs)}. Please reassign or remove those references first.",
                     eventCount,
-                    staffCount
+                    staffCount,
+                    odCount
                 });
             }
 

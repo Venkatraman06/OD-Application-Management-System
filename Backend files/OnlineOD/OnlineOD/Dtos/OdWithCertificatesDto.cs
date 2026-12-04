@@ -21,12 +21,25 @@ namespace OnlineOD.Dtos
         public int NumberOfDays { get; set; }
         public string? Event { get; set; }
         public string? CompetitionType { get; set; }
+        public int? CompetitionTypeId { get; set; }
         public string? Reason { get; set; }
         public string? CollegeIndustry { get; set; }
         public int? Year { get; set; }
         public DateTime AppliedDate { get; set; }
         public string FacultyStatus { get; set; } = "Pending";
         public string HodStatus { get; set; } = "Pending";
+
+        public bool RequiresEventCoordinatorAck { get; set; }
+        public string? EventCoordinatorStatus { get; set; }
+        public int? EventCoordinatorId { get; set; }
+        public string? EventCoordinatorName { get; set; }
+        public DateTime? EventCoordinatorActionDate { get; set; }
+        public string? EventCoordinatorRemarks { get; set; }
+        public bool StaffOverrideUsed { get; set; }
+        public int? StaffOverrideById { get; set; }
+        public string? StaffOverrideByName { get; set; }
+        public DateTime? StaffOverrideDate { get; set; }
+        public string? StaffOverrideReason { get; set; }
 
         public bool IsGroupOd { get; set; }
         public string? GroupName { get; set; }

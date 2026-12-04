@@ -49,13 +49,22 @@ namespace OnlineOD.Controllers
                 if (authStaff == null || !authStaff.IsActive)
                     return StatusCode(403, new { message = "Your staff account has been deactivated." });
 
-                var dept = (authStaff.Department ?? "").Trim().ToLower();
-                var sec = NormalizeSection(authStaff.Section);
+                if (authStaff.StaffRole == "Event Coordinator")
+                    return StatusCode(403, new { message = "Event Coordinators cannot alter OD dates." });
 
-                all = all.Where(o =>
-                    (o.department ?? "").Trim().ToLower() == dept &&
-                    (string.IsNullOrEmpty(sec) || NormalizeSection(o.Section) == sec)
-                ).ToList();
+                var dept = (authStaff.Department ?? "").Trim().ToLower();
+                if (authStaff.StaffRole == "Event Coordinator")
+                {
+                    all = await _service.GetForEventCoordinatorAsync(authStaffId);
+                }
+                else
+                {
+                    var sec = NormalizeSection(authStaff.Section);
+                    all = all.Where(o =>
+                        (o.department ?? "").Trim().ToLower() == dept &&
+                        (string.IsNullOrEmpty(sec) || NormalizeSection(o.Section) == sec)
+                    ).ToList();
+                }
             }
             else if (User.IsInRole("HOD"))
             {
@@ -111,9 +120,23 @@ namespace OnlineOD.Controllers
                 if (authStaff == null || !authStaff.IsActive)
                     return StatusCode(403, new { message = "Your staff account has been deactivated." });
 
+                if (authStaff.StaffRole == "Event Coordinator")
+                    return StatusCode(403, new { message = "Event Coordinators cannot alter OD dates." });
+
                 var dept = (authStaff.Department ?? "").Trim().ToLower();
                 if ((od.department ?? "").Trim().ToLower() != dept)
                     return StatusCode(403, new { message = "You are not authorized to view OD applications outside of your department." });
+
+                if (authStaff.StaffRole == "Event Coordinator")
+                {
+                    if (!od.RequiresEventCoordinatorAck
+                        || !authStaff.CompetitionTypeId.HasValue
+                        || od.CompetitionTypeId != authStaff.CompetitionTypeId.Value
+                        || string.Equals(od.EventCoordinatorStatus, "Not Assigned", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return StatusCode(403, new { message = "You are not authorized to view OD applications outside of your assigned competition type." });
+                    }
+                }
             }
             else if (User.IsInRole("HOD"))
             {
@@ -214,6 +237,9 @@ namespace OnlineOD.Controllers
                 if (authStaff == null || !authStaff.IsActive)
                     return StatusCode(403, new { message = "Your staff account has been deactivated." });
 
+                if (authStaff.StaffRole == "Event Coordinator")
+                    return StatusCode(403, new { message = "Event Coordinators cannot alter OD dates." });
+
                 var dept = (authStaff.Department ?? "").Trim().ToLower();
                 all = all.Where(o => (o.department ?? "").Trim().ToLower() == dept).ToList();
             }
@@ -294,6 +320,8 @@ namespace OnlineOD.Controllers
             // Enqueue staff email notifications to background worker so HTTP API response completes fast (<50ms)
             string emailStatus = "queued";
             string? emailDetail = null;
+            string? eventCoordStatus = null;
+            string? eventCoordDetail = null;
             try
             {
                 var involvedSections = await _service.GetInvolvedSectionsAsync(result);
@@ -305,8 +333,15 @@ namespace OnlineOD.Controllers
                 var targetDept = (result.department ?? dto.department ?? "").Trim().ToLower();
                 var normalizedInvolved = involvedSections.Select(NormalizeSection).Where(s => !string.IsNullOrEmpty(s)).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+                var applicantStudent = await _studentService.GetStudentByIdAsync(result.StudentId);
+                var yearSec = applicantStudent?.Year > 0 && !string.IsNullOrWhiteSpace(result.Section)
+                    ? $"Year {applicantStudent.Year} - Section {result.Section}"
+                    : (!string.IsNullOrWhiteSpace(result.Section) ? $"Section {result.Section}" : "");
+
                 var staffList = await _staffService.GetAllStaffAsync();
                 var deptStaff = staffList.Where(s =>
+                    s.IsActive &&
+                    s.StaffRole != "Event Coordinator" &&
                     s.Department != null &&
                     s.Department.Trim().ToLower() == targetDept &&
                     s.Section != null &&
@@ -334,7 +369,9 @@ namespace OnlineOD.Controllers
                             StudentName = result.StudentName ?? dto.StudentName ?? "",
                             RegisterNumber = result.registerNumber ?? dto.registerNumber ?? "",
                             EventName = result.Event ?? dto.Event ?? "",
+                            CompetitionType = result.CompetitionType ?? "",
                             Department = result.department ?? dto.department ?? "",
+                            YearSection = yearSec,
                             FromDate = result.FromDate ?? dto.FromDate ?? "",
                             ToDate = result.ToDate ?? dto.ToDate ?? "",
                             OdId = result.OdId,
@@ -344,11 +381,63 @@ namespace OnlineOD.Controllers
                             RegisterNumbers = result.RegisterNumbers ?? dto.RegisterNumbers ?? "",
                             CollegeIndustry = result.CollegeIndustry ?? dto.CollegeIndustry ?? "",
                             StartTime = result.StartTime ?? dto.StartTime,
-                            EndTime = result.EndTime ?? dto.EndTime
+                            EndTime = result.EndTime ?? dto.EndTime,
+                            IsEventCoordinatorRecipient = false
                         });
                         Console.WriteLine($"[EmailQueue] Submission email queued for OD #{result.OdId} -> {staff.Name} ({staff.Email}) [Section: {staff.Section}]");
                     }
                     emailStatus = "queued";
+                }
+
+                // Route Competition OD email notification to assigned Event Coordinator (exact Dept + CompetitionTypeId)
+                if (result.RequiresEventCoordinatorAck)
+                {
+                    if (result.EventCoordinatorStatus == "Pending" && result.EventCoordinatorId.HasValue)
+                    {
+                        var ecStaff = staffList.FirstOrDefault(s =>
+                            s.StaffId == result.EventCoordinatorId.Value &&
+                            s.IsActive &&
+                            s.StaffRole == "Event Coordinator");
+
+                        if (ecStaff != null && !string.IsNullOrEmpty(ecStaff.Email))
+                        {
+                            _emailQueue.Enqueue(new EmailJob
+                            {
+                                Type = "Submission",
+                                ToEmail = ecStaff.Email,
+                                StaffName = ecStaff.Name,
+                                StudentName = result.StudentName ?? dto.StudentName ?? "",
+                                RegisterNumber = result.registerNumber ?? dto.registerNumber ?? "",
+                                EventName = result.Event ?? dto.Event ?? "",
+                                CompetitionType = result.CompetitionType ?? "",
+                                Department = result.department ?? dto.department ?? "",
+                                YearSection = yearSec,
+                                FromDate = result.FromDate ?? dto.FromDate ?? "",
+                                ToDate = result.ToDate ?? dto.ToDate ?? "",
+                                OdId = result.OdId,
+                                StaffId = ecStaff.StaffId,
+                                IsGroup = result.IsGroupOd,
+                                GroupName = result.GroupName ?? dto.GroupName ?? "",
+                                RegisterNumbers = result.RegisterNumbers ?? dto.RegisterNumbers ?? "",
+                                CollegeIndustry = result.CollegeIndustry ?? dto.CollegeIndustry ?? "",
+                                StartTime = result.StartTime ?? dto.StartTime,
+                                EndTime = result.EndTime ?? dto.EndTime,
+                                IsEventCoordinatorRecipient = true
+                            });
+                            eventCoordStatus = "queued";
+                            Console.WriteLine($"[EmailQueue] Event Coordinator email queued for OD #{result.OdId} -> {ecStaff.Name} ({ecStaff.Email})");
+                        }
+                        else
+                        {
+                            eventCoordStatus = "no_email";
+                            eventCoordDetail = $"Assigned Event Coordinator '{result.EventCoordinatorName}' has no Email configured.";
+                        }
+                    }
+                    else if (result.EventCoordinatorStatus == "Not Assigned")
+                    {
+                        eventCoordStatus = "unassigned";
+                        eventCoordDetail = $"No Event Coordinator is assigned for '{result.CompetitionType}' in {result.department}. Sent directly to Class Staff.";
+                    }
                 }
             }
             catch (Exception ex)
@@ -363,6 +452,10 @@ namespace OnlineOD.Controllers
             Response.Headers["X-Email-Status"] = emailStatus;
             if (!string.IsNullOrEmpty(emailDetail))
                 Response.Headers["X-Email-Detail"] = emailDetail;
+            if (!string.IsNullOrEmpty(eventCoordStatus))
+                Response.Headers["X-EventCoord-Status"] = eventCoordStatus;
+            if (!string.IsNullOrEmpty(eventCoordDetail))
+                Response.Headers["X-EventCoord-Detail"] = eventCoordDetail;
 
             return Ok(result);
         }
@@ -419,6 +512,10 @@ namespace OnlineOD.Controllers
             {
                 return StatusCode(403, new { message = "Your staff account has been deactivated." });
             }
+            if (authStaff.StaffRole == "Event Coordinator")
+            {
+                return StatusCode(403, new { message = "Event Coordinators cannot reject individual group members." });
+            }
 
             OdApply? od;
             try
@@ -452,6 +549,10 @@ namespace OnlineOD.Controllers
             if (authStaff == null || !authStaff.IsActive)
             {
                 return StatusCode(403, new { message = "Your staff account has been deactivated." });
+            }
+            if (authStaff.StaffRole == "Event Coordinator")
+            {
+                return StatusCode(403, new { message = "Event Coordinators cannot unreject individual group members." });
             }
 
             OdApply? od;
@@ -526,6 +627,9 @@ namespace OnlineOD.Controllers
                 var authStaff = await _staffService.GetStaffByIdAsync(authStaffId);
                 if (authStaff == null || !authStaff.IsActive)
                     return StatusCode(403, new { message = "Your staff account has been deactivated." });
+
+                if (authStaff.StaffRole == "Event Coordinator")
+                    return StatusCode(403, new { message = "Event Coordinators cannot alter OD dates." });
 
                 var dept = (authStaff.Department ?? "").Trim().ToLower();
                 if ((existingOd.department ?? "").Trim().ToLower() != dept)
@@ -718,6 +822,9 @@ namespace OnlineOD.Controllers
                 if (authStaff == null || !authStaff.IsActive)
                     return StatusCode(403, new { message = "Your staff account has been deactivated." });
 
+                if (authStaff.StaffRole == "Event Coordinator")
+                    return StatusCode(403, new { message = "Event Coordinators cannot alter OD dates." });
+
                 department = authStaff.Department ?? "";
             }
             else if (User.IsInRole("HOD"))
@@ -768,6 +875,9 @@ namespace OnlineOD.Controllers
                 var authStaff = await _staffService.GetStaffByIdAsync(authStaffId);
                 if (authStaff == null || !authStaff.IsActive)
                     return StatusCode(403, new { message = "Your staff account has been deactivated." });
+
+                if (authStaff.StaffRole == "Event Coordinator")
+                    return StatusCode(403, new { message = "Event Coordinators cannot alter OD dates." });
 
                 // Strictly enforce the staff member's actual assigned department, year, and section from DB
                 department = authStaff.Department;
@@ -823,6 +933,9 @@ namespace OnlineOD.Controllers
                 if (authStaff == null || !authStaff.IsActive)
                     return StatusCode(403, new { message = "Your staff account has been deactivated." });
 
+                if (authStaff.StaffRole == "Event Coordinator")
+                    return StatusCode(403, new { message = "Event Coordinators cannot alter OD dates." });
+
                 // Strictly enforce the staff member's actual assigned department, year, and section from DB
                 department = authStaff.Department;
                 year = authStaff.Year;
@@ -870,6 +983,9 @@ namespace OnlineOD.Controllers
                 var authStaff = await _staffService.GetStaffByIdAsync(authStaffId);
                 if (authStaff == null || !authStaff.IsActive)
                     return StatusCode(403, new { message = "Your staff account has been deactivated." });
+
+                if (authStaff.StaffRole == "Event Coordinator")
+                    return StatusCode(403, new { message = "Event Coordinators cannot alter OD dates." });
             }
             else if (User.IsInRole("HOD"))
             {

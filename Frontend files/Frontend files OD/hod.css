@@ -4629,3 +4629,98 @@ select option,
     box-shadow: 0 4px 14px rgba(79, 70, 229, 0.35) !important;
     color: #ffffff !important;
 }
+
+/* ── Event Coordinator Acknowledgement & Override UI ── */
+.ec-ack-box {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: rgba(14, 165, 233, 0.08);
+    border: 1px solid rgba(14, 165, 233, 0.24);
+    font-size: 13px;
+    line-height: 1.5;
+}
+.ec-ack-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.ec-ack-meta {
+    margin-top: 5px;
+    font-size: 12px;
+    color: #cbd5e1;
+}
+.ec-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+}
+.ec-badge.pending {
+    background: rgba(245, 158, 11, 0.16);
+    color: #fbbf24;
+    border: 1px solid rgba(245, 158, 11, 0.35);
+}
+.ec-badge.approved {
+    background: rgba(16, 185, 129, 0.16);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.35);
+}
+.ec-badge.rejected {
+    background: rgba(239, 68, 68, 0.16);
+    color: #f87171;
+    border: 1px solid rgba(239, 68, 68, 0.35);
+}
+.ec-badge.unassigned {
+    background: rgba(148, 163, 184, 0.16);
+    color: #cbd5e1;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+}
+.ec-override-tag {
+    margin-top: 6px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.32);
+    color: #fcd34d;
+    font-size: 12px;
+}
+
+[data-theme="light"] .ec-ack-box {
+    background: #f0f9ff;
+    border-color: #bae6fd;
+    color: #0f172a;
+}
+[data-theme="light"] .ec-ack-meta {
+    color: #475569;
+}
+[data-theme="light"] .ec-badge.pending {
+    background: #fef3c7;
+    color: #b45309;
+    border-color: #fcd34d;
+}
+[data-theme="light"] .ec-badge.approved {
+    background: #d1fae5;
+    color: #047857;
+    border-color: #6ee7b7;
+}
+[data-theme="light"] .ec-badge.rejected {
+    background: #fee2e2;
+    color: #b91c1c;
+    border-color: #fca5a5;
+}
+[data-theme="light"] .ec-badge.unassigned {
+    background: #f1f5f9;
+    color: #475569;
+    border-color: #cbd5e1;
+}
+[data-theme="light"] .ec-override-tag {
+    background: #fffbeb;
+    border-color: #fcd34d;
+    color: #92400e;
+}

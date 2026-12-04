@@ -114,7 +114,7 @@ builder.Services.AddCors(options =>
               })
               .AllowAnyMethod()
               .AllowAnyHeader()
-              .WithExposedHeaders("X-Email-Status", "X-Email-Detail");
+              .WithExposedHeaders("X-Email-Status", "X-Email-Detail", "X-EventCoord-Status", "X-EventCoord-Detail");
     });
 });
 
@@ -279,6 +279,22 @@ using (var scope = app.Services.CreateScope())
                     ALTER TABLE ""Events"" ADD COLUMN IF NOT EXISTS ""CompetitionTypeId"" integer NULL REFERENCES ""CompetitionTypes""(""Id"") ON DELETE RESTRICT;
                     ALTER TABLE ""Staffs"" ADD COLUMN IF NOT EXISTS ""StaffRole"" varchar(50) NULL;
                     ALTER TABLE ""Staffs"" ADD COLUMN IF NOT EXISTS ""CompetitionTypeId"" integer NULL REFERENCES ""CompetitionTypes""(""Id"") ON DELETE RESTRICT;
+
+                    ALTER TABLE ""OdApplies"" ADD COLUMN IF NOT EXISTS ""CompetitionTypeId"" integer NULL REFERENCES ""CompetitionTypes""(""Id"") ON DELETE RESTRICT;
+                    ALTER TABLE ""OdApplies"" ADD COLUMN IF NOT EXISTS ""RequiresEventCoordinatorAck"" boolean NOT NULL DEFAULT FALSE;
+                    ALTER TABLE ""OdApplies"" ADD COLUMN IF NOT EXISTS ""EventCoordinatorStatus"" varchar(30) NULL;
+                    ALTER TABLE ""OdApplies"" ADD COLUMN IF NOT EXISTS ""EventCoordinatorId"" integer NULL;
+                    ALTER TABLE ""OdApplies"" ADD COLUMN IF NOT EXISTS ""EventCoordinatorName"" varchar(150) NULL;
+                    ALTER TABLE ""OdApplies"" ADD COLUMN IF NOT EXISTS ""EventCoordinatorActionDate"" timestamp with time zone NULL;
+                    ALTER TABLE ""OdApplies"" ADD COLUMN IF NOT EXISTS ""EventCoordinatorRemarks"" varchar(500) NULL;
+                    ALTER TABLE ""OdApplies"" ADD COLUMN IF NOT EXISTS ""StaffOverrideUsed"" boolean NOT NULL DEFAULT FALSE;
+                    ALTER TABLE ""OdApplies"" ADD COLUMN IF NOT EXISTS ""StaffOverrideById"" integer NULL;
+                    ALTER TABLE ""OdApplies"" ADD COLUMN IF NOT EXISTS ""StaffOverrideByName"" varchar(150) NULL;
+                    ALTER TABLE ""OdApplies"" ADD COLUMN IF NOT EXISTS ""StaffOverrideDate"" timestamp with time zone NULL;
+                    ALTER TABLE ""OdApplies"" ADD COLUMN IF NOT EXISTS ""StaffOverrideReason"" varchar(500) NULL;
+                    ALTER TABLE ""OdApplies"" ADD COLUMN IF NOT EXISTS ""HodEmailSent"" boolean NOT NULL DEFAULT FALSE;
+                    CREATE INDEX IF NOT EXISTS ""IX_OdApplies_CompetitionTypeId"" ON ""OdApplies"" (""CompetitionTypeId"");
+                    CREATE INDEX IF NOT EXISTS ""IX_OdApplies_EventCoordinatorStatus"" ON ""OdApplies"" (""EventCoordinatorStatus"");
                 ");
             }
             else
@@ -383,6 +399,41 @@ using (var scope = app.Services.CreateScope())
                         ALTER TABLE [Staffs] ADD CONSTRAINT [FK_Staffs_CompetitionTypes_CompetitionTypeId]
                             FOREIGN KEY ([CompetitionTypeId]) REFERENCES [CompetitionTypes]([Id]);
                     END
+
+                    IF COL_LENGTH('OdApplies', 'CompetitionTypeId') IS NULL
+                    BEGIN
+                        ALTER TABLE [OdApplies] ADD [CompetitionTypeId] int NULL;
+                        ALTER TABLE [OdApplies] ADD CONSTRAINT [FK_OdApplies_CompetitionTypes_CompetitionTypeId]
+                            FOREIGN KEY ([CompetitionTypeId]) REFERENCES [CompetitionTypes]([Id]);
+                        CREATE INDEX [IX_OdApplies_CompetitionTypeId] ON [OdApplies] ([CompetitionTypeId]);
+                    END
+                    IF COL_LENGTH('OdApplies', 'RequiresEventCoordinatorAck') IS NULL
+                        ALTER TABLE [OdApplies] ADD [RequiresEventCoordinatorAck] bit NOT NULL CONSTRAINT DF_OdApplies_RequiresEventCoordinatorAck DEFAULT 0;
+                    IF COL_LENGTH('OdApplies', 'EventCoordinatorStatus') IS NULL
+                    BEGIN
+                        ALTER TABLE [OdApplies] ADD [EventCoordinatorStatus] nvarchar(30) NULL;
+                        CREATE INDEX [IX_OdApplies_EventCoordinatorStatus] ON [OdApplies] ([EventCoordinatorStatus]);
+                    END
+                    IF COL_LENGTH('OdApplies', 'EventCoordinatorId') IS NULL
+                        ALTER TABLE [OdApplies] ADD [EventCoordinatorId] int NULL;
+                    IF COL_LENGTH('OdApplies', 'EventCoordinatorName') IS NULL
+                        ALTER TABLE [OdApplies] ADD [EventCoordinatorName] nvarchar(150) NULL;
+                    IF COL_LENGTH('OdApplies', 'EventCoordinatorActionDate') IS NULL
+                        ALTER TABLE [OdApplies] ADD [EventCoordinatorActionDate] datetime2 NULL;
+                    IF COL_LENGTH('OdApplies', 'EventCoordinatorRemarks') IS NULL
+                        ALTER TABLE [OdApplies] ADD [EventCoordinatorRemarks] nvarchar(500) NULL;
+                    IF COL_LENGTH('OdApplies', 'StaffOverrideUsed') IS NULL
+                        ALTER TABLE [OdApplies] ADD [StaffOverrideUsed] bit NOT NULL CONSTRAINT DF_OdApplies_StaffOverrideUsed DEFAULT 0;
+                    IF COL_LENGTH('OdApplies', 'StaffOverrideById') IS NULL
+                        ALTER TABLE [OdApplies] ADD [StaffOverrideById] int NULL;
+                    IF COL_LENGTH('OdApplies', 'StaffOverrideByName') IS NULL
+                        ALTER TABLE [OdApplies] ADD [StaffOverrideByName] nvarchar(150) NULL;
+                    IF COL_LENGTH('OdApplies', 'StaffOverrideDate') IS NULL
+                        ALTER TABLE [OdApplies] ADD [StaffOverrideDate] datetime2 NULL;
+                    IF COL_LENGTH('OdApplies', 'StaffOverrideReason') IS NULL
+                        ALTER TABLE [OdApplies] ADD [StaffOverrideReason] nvarchar(500) NULL;
+                    IF COL_LENGTH('OdApplies', 'HodEmailSent') IS NULL
+                        ALTER TABLE [OdApplies] ADD [HodEmailSent] bit NOT NULL CONSTRAINT DF_OdApplies_HodEmailSent DEFAULT 0;
                 ");
             }
         }

@@ -10,6 +10,8 @@ namespace OnlineOD.Dtos
         public int NumberOfDays { get; set; }
         public string? Event { get; set; }
         public string? CompetitionType { get; set; }
+        public int? CompetitionTypeId { get; set; }
+        public bool IsOtherEvent { get; set; } = false;
         public string? Reason { get; set; }
         public string? CollegeIndustry { get; set; }
         public string? GroupName { get; set; }

@@ -330,9 +330,194 @@ namespace OnlineOD.Service
                 RegisterNumbers = dto.RegisterNumbers
             };
 
+            await ApplyCompetitionRoutingAsync(od, dto.CompetitionTypeId, dto.CompetitionType, dto.IsOtherEvent);
+
             _context.OdApplies.Add(od);
             await _context.SaveChangesAsync();
             return od;
+        }
+
+        private async Task ApplyCompetitionRoutingAsync(OdApply od, int? competitionTypeId, string? competitionTypeName, bool isOtherEvent)
+        {
+            var eventTrimmed = (od.Event ?? "").Trim();
+            var ctNameTrimmed = (competitionTypeName ?? "").Trim();
+            var explicitOther = isOtherEvent
+                || eventTrimmed.Equals("Other", StringComparison.OrdinalIgnoreCase)
+                || eventTrimmed.Equals("__other__", StringComparison.OrdinalIgnoreCase)
+                || (competitionTypeId == null && ctNameTrimmed.Equals("Other", StringComparison.OrdinalIgnoreCase));
+
+            CompetitionType? resolvedType = null;
+            if (!explicitOther)
+            {
+                if (competitionTypeId.HasValue)
+                {
+                    resolvedType = await _context.CompetitionTypes
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(c => c.Id == competitionTypeId.Value);
+                }
+
+                if (resolvedType == null && !string.IsNullOrWhiteSpace(ctNameTrimmed))
+                {
+                    var lower = ctNameTrimmed.ToLower();
+                    resolvedType = await _context.CompetitionTypes
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(c => c.Name.ToLower() == lower);
+                }
+
+                if (resolvedType == null && !string.IsNullOrWhiteSpace(eventTrimmed))
+                {
+                    var evLower = eventTrimmed.ToLower();
+                    var ev = await _context.Events
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(e => e.EventName.ToLower() == evLower && e.CompetitionTypeId != null);
+                    if (ev?.CompetitionTypeId != null)
+                    {
+                        resolvedType = await _context.CompetitionTypes
+                            .AsNoTracking()
+                            .FirstOrDefaultAsync(c => c.Id == ev.CompetitionTypeId.Value);
+                    }
+                }
+            }
+
+            if (resolvedType != null)
+            {
+                od.CompetitionTypeId = resolvedType.Id;
+                od.CompetitionType = resolvedType.Name;
+                od.RequiresEventCoordinatorAck = true;
+
+                var deptNorm = (od.department ?? "").Trim().ToLower();
+                var primaryCoordinator = await _context.Staffs
+                    .AsNoTracking()
+                    .Where(s => s.IsActive
+                        && s.StaffRole == "Event Coordinator"
+                        && s.CompetitionTypeId == resolvedType.Id
+                        && (s.Department ?? "").Trim().ToLower() == deptNorm)
+                    .OrderBy(s => s.StaffId)
+                    .FirstOrDefaultAsync();
+
+                if (primaryCoordinator != null)
+                {
+                    od.EventCoordinatorStatus = "Pending";
+                    od.EventCoordinatorId = primaryCoordinator.StaffId;
+                    od.EventCoordinatorName = primaryCoordinator.Name;
+                }
+                else
+                {
+                    od.EventCoordinatorStatus = "Not Assigned";
+                    od.EventCoordinatorId = null;
+                    od.EventCoordinatorName = null;
+                }
+            }
+            else
+            {
+                od.CompetitionTypeId = null;
+                if (explicitOther)
+                    od.CompetitionType = "Other";
+                od.RequiresEventCoordinatorAck = false;
+                od.EventCoordinatorStatus = null;
+                od.EventCoordinatorId = null;
+                od.EventCoordinatorName = null;
+            }
+        }
+
+        public async Task<List<OdApply>> GetForEventCoordinatorAsync(int staffId)
+        {
+            var staff = await _context.Staffs
+                .AsNoTracking()
+                .FirstOrDefaultAsync(s => s.StaffId == staffId);
+
+            if (staff == null || !staff.IsActive || staff.StaffRole != "Event Coordinator" || !staff.CompetitionTypeId.HasValue)
+                return new List<OdApply>();
+
+            var deptNorm = (staff.Department ?? "").Trim().ToLower();
+            var ctId = staff.CompetitionTypeId.Value;
+
+            return await _context.OdApplies
+                .Where(o => o.RequiresEventCoordinatorAck
+                    && o.CompetitionTypeId == ctId
+                    && (o.department ?? "").Trim().ToLower() == deptNorm
+                    && o.EventCoordinatorStatus != null
+                    && o.EventCoordinatorStatus != "Not Assigned")
+                .OrderByDescending(o => o.AppliedDate)
+                .ToListAsync();
+        }
+
+        public async Task<EventCoordinatorAckResult> AcknowledgeByEventCoordinatorAsync(
+            int odId,
+            int coordinatorStaffId,
+            string status,
+            string? remarks = null)
+        {
+            var normStatus = (status ?? "").Trim();
+            if (normStatus.Equals("Approved", StringComparison.OrdinalIgnoreCase))
+                normStatus = "Approved";
+            else if (normStatus.Equals("Rejected", StringComparison.OrdinalIgnoreCase))
+                normStatus = "Rejected";
+            else
+                return new EventCoordinatorAckResult { Success = false, StatusCode = 400, Error = "Invalid acknowledgement status. Allowed values: Approved, Rejected." };
+
+            var strategy = _context.Database.CreateExecutionStrategy();
+            return await strategy.ExecuteAsync(async () =>
+            {
+                using var tx = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+
+                var staff = await _context.Staffs.FindAsync(coordinatorStaffId);
+                if (staff == null || !staff.IsActive || staff.StaffRole != "Event Coordinator" || !staff.CompetitionTypeId.HasValue)
+                {
+                    await tx.RollbackAsync();
+                    return new EventCoordinatorAckResult { Success = false, StatusCode = 403, Error = "Only an active Event Coordinator can acknowledge competition ODs." };
+                }
+
+                var od = await _context.OdApplies.FindAsync(odId);
+                if (od == null)
+                {
+                    await tx.RollbackAsync();
+                    return new EventCoordinatorAckResult { Success = false, StatusCode = 404, Error = "OD application not found." };
+                }
+
+                if (!od.RequiresEventCoordinatorAck
+                    || od.CompetitionTypeId != staff.CompetitionTypeId.Value
+                    || !string.Equals((od.department ?? "").Trim(), (staff.Department ?? "").Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    await tx.RollbackAsync();
+                    return new EventCoordinatorAckResult { Success = false, StatusCode = 403, Error = "This OD application does not belong to your department or competition type." };
+                }
+
+                if (string.Equals(od.EventCoordinatorStatus, "Not Assigned", StringComparison.OrdinalIgnoreCase))
+                {
+                    await tx.RollbackAsync();
+                    return new EventCoordinatorAckResult { Success = false, StatusCode = 400, Error = "No Event Coordinator is assigned to this OD application." };
+                }
+
+                if (!string.Equals(od.EventCoordinatorStatus, "Pending", StringComparison.OrdinalIgnoreCase))
+                {
+                    await tx.RollbackAsync();
+                    return new EventCoordinatorAckResult { Success = false, StatusCode = 409, Error = "Event Coordinator acknowledgement has already been submitted for this OD application." };
+                }
+
+                if (!string.Equals(od.FacultyStatus, "Pending", StringComparison.OrdinalIgnoreCase))
+                {
+                    await tx.RollbackAsync();
+                    return new EventCoordinatorAckResult { Success = false, StatusCode = 409, Error = "Class Staff has already made a decision on this OD application." };
+                }
+
+                if (IsOdOngoing(od.FromDate, od.ToDate))
+                {
+                    await tx.RollbackAsync();
+                    return new EventCoordinatorAckResult { Success = false, StatusCode = 400, Error = "Cannot acknowledge this OD because the event start date has already arrived or passed." };
+                }
+
+                od.EventCoordinatorStatus = normStatus;
+                od.EventCoordinatorId = staff.StaffId;
+                od.EventCoordinatorName = staff.Name;
+                od.EventCoordinatorActionDate = DateTime.UtcNow;
+                od.EventCoordinatorRemarks = string.IsNullOrWhiteSpace(remarks) ? null : remarks.Trim();
+
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+
+                return new EventCoordinatorAckResult { Success = true, StatusCode = 200, Od = od };
+            });
         }
 
         // Section-aware faculty decision. A group OD can include students
@@ -345,71 +530,165 @@ namespace OnlineOD.Service
         // decide) — the controller turns this into a clear 400 response.
         public async Task<OdApply?> ApproveByStaffAsync(int odId, string status, int staffId)
         {
-            var od = await _context.OdApplies.FindAsync(odId);
-            if (od == null) return null;
+            var res = await ApproveByStaffWithOverrideAsync(odId, status, staffId, overrideAck: true, overrideReason: null);
+            return res.Od;
+        }
 
-            // Solo OD: single applicant, single decision — unchanged behavior.
-            if (!od.IsGroupOd)
+        public async Task<StaffApprovalResult> ApproveByStaffWithOverrideAsync(
+            int odId,
+            string status,
+            int staffId,
+            bool overrideAck = false,
+            string? overrideReason = null)
+        {
+            var strategy = _context.Database.CreateExecutionStrategy();
+            return await strategy.ExecuteAsync(async () =>
             {
-                od.FacultyStatus = status;
+                using var tx = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+
+                var od = await _context.OdApplies.FindAsync(odId);
+                if (od == null)
+                {
+                    await tx.RollbackAsync();
+                    return new StaffApprovalResult { Od = null };
+                }
+
+                var staff = await _context.Staffs.FindAsync(staffId);
+                if (staff != null && staff.StaffRole == "Event Coordinator")
+                {
+                    await tx.RollbackAsync();
+                    throw new UnauthorizedAccessException("Event Coordinators cannot perform Class Staff approval or rejection.");
+                }
+
+                if (od.RequiresEventCoordinatorAck)
+                {
+                    var ecStatus = (od.EventCoordinatorStatus ?? "").Trim();
+                    if (ecStatus.Equals("Pending", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!overrideAck)
+                        {
+                            await tx.RollbackAsync();
+                            return new StaffApprovalResult
+                            {
+                                Od = od,
+                                RequiresOverride = true,
+                                EventCoordinatorStatus = "Pending",
+                                Message = "Event Coordinator has not acknowledged this OD application yet."
+                            };
+                        }
+
+                        od.StaffOverrideUsed = true;
+                        od.StaffOverrideById = staffId;
+                        od.StaffOverrideByName = staff?.Name ?? "Class Staff";
+                        od.StaffOverrideDate = DateTime.UtcNow;
+                        od.StaffOverrideReason = string.IsNullOrWhiteSpace(overrideReason)
+                            ? "Forwarded to HOD while Event Coordinator acknowledgement was Pending"
+                            : overrideReason.Trim();
+                    }
+                    else if (ecStatus.Equals("Rejected", StringComparison.OrdinalIgnoreCase)
+                        && status.Equals("Approved", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!overrideAck)
+                        {
+                            await tx.RollbackAsync();
+                            return new StaffApprovalResult
+                            {
+                                Od = od,
+                                RequiresOverride = true,
+                                EventCoordinatorStatus = "Rejected",
+                                Message = "Event Coordinator rejected the acknowledgement for this OD application."
+                            };
+                        }
+
+                        od.StaffOverrideUsed = true;
+                        od.StaffOverrideById = staffId;
+                        od.StaffOverrideByName = staff?.Name ?? "Class Staff";
+                        od.StaffOverrideDate = DateTime.UtcNow;
+                        od.StaffOverrideReason = string.IsNullOrWhiteSpace(overrideReason)
+                            ? "Approved by Class Staff despite Event Coordinator rejection"
+                            : overrideReason.Trim();
+                    }
+                }
+
+                // Solo OD: single applicant, single decision — unchanged behavior.
+                if (!od.IsGroupOd)
+                {
+                    od.FacultyStatus = status;
+                }
+                else
+                {
+                    var staffSection = (staff?.Section ?? "").Trim().ToLower();
+
+                    var allMembers = ParseList(od.RegisterNumbers);
+                    var memberRegsLower = allMembers.Select(r => r.ToLower()).ToList();
+
+                    var studentSections = memberRegsLower.Count == 0
+                        ? new Dictionary<string, string>()
+                        : await _context.Students
+                            .Where(s => memberRegsLower.Contains(s.RegisterNumber.ToLower()))
+                            .ToDictionaryAsync(s => s.RegisterNumber.ToLower(), s => (s.Section ?? "").Trim().ToLower());
+
+                    var myMembers = allMembers.Where(reg =>
+                        studentSections.TryGetValue(reg.ToLower(), out var sec) && sec == staffSection
+                    ).ToList();
+
+                    if (myMembers.Count == 0)
+                    {
+                        await tx.RollbackAsync();
+                        throw new InvalidOperationException("You have no students from your own class section on this OD.");
+                    }
+
+                    var approved = ParseList(od.FacultyApprovedRegisterNumbers);
+                    var rejected = ParseList(od.FacultyRejectedRegisterNumbers);
+
+                    foreach (var reg in myMembers)
+                    {
+                        approved.RemoveAll(r => r.Equals(reg, StringComparison.OrdinalIgnoreCase));
+                        rejected.RemoveAll(r => r.Equals(reg, StringComparison.OrdinalIgnoreCase));
+                        if (status == "Approved") approved.Add(reg);
+                        else rejected.Add(reg);
+                    }
+
+                    od.FacultyApprovedRegisterNumbers = JoinList(approved);
+                    od.FacultyRejectedRegisterNumbers = JoinList(rejected);
+
+                    var decidedCount = approved.Select(r => r.ToLower())
+                        .Union(rejected.Select(r => r.ToLower()))
+                        .Distinct()
+                        .Count();
+
+                    if (decidedCount >= allMembers.Count)
+                    {
+                        // Only if every single member across every section ended up
+                        // rejected does the whole OD get marked Rejected — otherwise
+                        // it proceeds to HOD with the rejected members flagged
+                        // individually (same as the existing single-section behavior).
+                        od.FacultyStatus = rejected.Count >= allMembers.Count ? "Rejected" : "Approved";
+                    }
+                    else
+                    {
+                        // Still waiting on at least one other section's staff to decide.
+                        od.FacultyStatus = "Pending";
+                    }
+                }
+
+                bool shouldEmailHod = false;
+                if (string.Equals(od.FacultyStatus, "Approved", StringComparison.OrdinalIgnoreCase) && !od.HodEmailSent)
+                {
+                    od.HodEmailSent = true;
+                    shouldEmailHod = true;
+                }
+
                 await _context.SaveChangesAsync();
-                return od;
-            }
+                await tx.CommitAsync();
 
-            var staff = await _context.Staffs.FindAsync(staffId);
-            var staffSection = (staff?.Section ?? "").Trim().ToLower();
-
-            var allMembers = ParseList(od.RegisterNumbers);
-            var memberRegsLower = allMembers.Select(r => r.ToLower()).ToList();
-
-            var studentSections = memberRegsLower.Count == 0
-                ? new Dictionary<string, string>()
-                : await _context.Students
-                    .Where(s => memberRegsLower.Contains(s.RegisterNumber.ToLower()))
-                    .ToDictionaryAsync(s => s.RegisterNumber.ToLower(), s => (s.Section ?? "").Trim().ToLower());
-
-            var myMembers = allMembers.Where(reg =>
-                studentSections.TryGetValue(reg.ToLower(), out var sec) && sec == staffSection
-            ).ToList();
-
-            if (myMembers.Count == 0)
-                throw new InvalidOperationException("You have no students from your own class section on this OD.");
-
-            var approved = ParseList(od.FacultyApprovedRegisterNumbers);
-            var rejected = ParseList(od.FacultyRejectedRegisterNumbers);
-
-            foreach (var reg in myMembers)
-            {
-                approved.RemoveAll(r => r.Equals(reg, StringComparison.OrdinalIgnoreCase));
-                rejected.RemoveAll(r => r.Equals(reg, StringComparison.OrdinalIgnoreCase));
-                if (status == "Approved") approved.Add(reg);
-                else rejected.Add(reg);
-            }
-
-            od.FacultyApprovedRegisterNumbers = JoinList(approved);
-            od.FacultyRejectedRegisterNumbers = JoinList(rejected);
-
-            var decidedCount = approved.Select(r => r.ToLower())
-                .Union(rejected.Select(r => r.ToLower()))
-                .Distinct()
-                .Count();
-
-            if (decidedCount >= allMembers.Count)
-            {
-                // Only if every single member across every section ended up
-                // rejected does the whole OD get marked Rejected — otherwise
-                // it proceeds to HOD with the rejected members flagged
-                // individually (same as the existing single-section behavior).
-                od.FacultyStatus = rejected.Count >= allMembers.Count ? "Rejected" : "Approved";
-            }
-            else
-            {
-                // Still waiting on at least one other section's staff to decide.
-                od.FacultyStatus = "Pending";
-            }
-
-            await _context.SaveChangesAsync();
-            return od;
+                return new StaffApprovalResult
+                {
+                    Od = od,
+                    RequiresOverride = false,
+                    ShouldEmailHod = shouldEmailHod
+                };
+            });
         }
 
         public async Task<OdApply?> UpdateHodStatusAsync(int odId, string status)
@@ -581,6 +860,18 @@ namespace OnlineOD.Service
                     NumberOfDays = od.NumberOfDays,
                     Event = od.Event,
                     CompetitionType = od.CompetitionType,
+                    CompetitionTypeId = od.CompetitionTypeId,
+                    RequiresEventCoordinatorAck = od.RequiresEventCoordinatorAck,
+                    EventCoordinatorStatus = od.EventCoordinatorStatus,
+                    EventCoordinatorId = od.EventCoordinatorId,
+                    EventCoordinatorName = od.EventCoordinatorName,
+                    EventCoordinatorActionDate = od.EventCoordinatorActionDate,
+                    EventCoordinatorRemarks = od.EventCoordinatorRemarks,
+                    StaffOverrideUsed = od.StaffOverrideUsed,
+                    StaffOverrideById = od.StaffOverrideById,
+                    StaffOverrideByName = od.StaffOverrideByName,
+                    StaffOverrideDate = od.StaffOverrideDate,
+                    StaffOverrideReason = od.StaffOverrideReason,
                     Reason = od.Reason,
                     CollegeIndustry = od.CollegeIndustry,
                     Year = studentYears.TryGetValue(od.StudentId, out var yr) ? yr : (int?)null,
@@ -923,7 +1214,22 @@ namespace OnlineOD.Service
             od.FacultyStatus = "Pending";
             od.HodStatus = "Pending";
             od.FacultyRejectedRegisterNumbers = null;
+            od.FacultyApprovedRegisterNumbers = null;
             od.HodApprovedRegisterNumbers = null;
+            od.EventCoordinatorActionDate = null;
+            od.EventCoordinatorRemarks = null;
+            od.StaffOverrideUsed = false;
+            od.StaffOverrideById = null;
+            od.StaffOverrideByName = null;
+            od.StaffOverrideDate = null;
+            od.StaffOverrideReason = null;
+            od.HodEmailSent = false;
+
+            await ApplyCompetitionRoutingAsync(
+                od,
+                dto.CompetitionTypeId ?? (string.IsNullOrWhiteSpace(dto.CompetitionType) ? null : od.CompetitionTypeId),
+                dto.CompetitionType ?? od.CompetitionType,
+                dto.IsOtherEvent);
 
             await _context.SaveChangesAsync();
             return (od, null);

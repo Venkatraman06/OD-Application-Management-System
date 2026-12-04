@@ -1019,6 +1019,43 @@ document.addEventListener('DOMContentLoaded', async () => {
     // into onclick attributes.
     let odsById = {};
 
+    function ecBadgeClassHod(status) {
+        const s = (status || '').trim().toLowerCase();
+        if (s === 'approved') return 'approved';
+        if (s === 'rejected') return 'rejected';
+        if (s === 'not assigned') return 'unassigned';
+        return 'pending';
+    }
+
+    function renderEventCoordinatorAckBoxHod(od) {
+        if (!od || !od.requiresEventCoordinatorAck) return '';
+        const ecStatus = od.eventCoordinatorStatus || 'Pending';
+        const ecName = od.eventCoordinatorName ? escHtml(od.eventCoordinatorName) : 'Not Assigned';
+        const ackDate = od.eventCoordinatorActionDate ? fmtDT(od.eventCoordinatorActionDate) : '';
+        const remarks = od.eventCoordinatorRemarks ? escHtml(od.eventCoordinatorRemarks) : '';
+
+        let metaLines = `<div class="ec-ack-meta"><strong>Coordinator:</strong> ${ecName}`;
+        if (od.competitionType) metaLines += ` &nbsp;|&nbsp; <strong>Type:</strong> ${escHtml(od.competitionType)}`;
+        metaLines += `</div>`;
+        if (ackDate) metaLines += `<div class="ec-ack-meta"><strong>Acknowledged On:</strong> ${escHtml(ackDate)}</div>`;
+        if (remarks) metaLines += `<div class="ec-ack-meta"><strong>Remarks:</strong> ${remarks}</div>`;
+
+        let overrideHtml = '';
+        if (od.staffOverrideUsed) {
+            overrideHtml = `<div class="ec-override-tag"><strong>Staff Override Forwarded</strong>${od.staffOverrideByName ? ' by ' + escHtml(od.staffOverrideByName) : ''}${od.staffOverrideReason ? ' — ' + escHtml(od.staffOverrideReason) : ''}</div>`;
+        }
+
+        return `
+            <div class="ec-ack-box">
+                <div class="ec-ack-header">
+                    <strong>Event Coordinator Acknowledgement:</strong>
+                    <span class="ec-badge ${ecBadgeClassHod(ecStatus)}">${escHtml(ecStatus)}</span>
+                </div>
+                ${metaLines}
+                ${overrideHtml}
+            </div>`;
+    }
+
     function renderODs(ods, filter) {
         const container = document.getElementById('requestsContainer');
         const empty     = document.getElementById('emptyState');
@@ -1059,6 +1096,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     <p><strong>Dates:</strong> ${fmtDate(od.fromDate)} → ${fmtDate(od.toDate)} &nbsp;|&nbsp; <strong>Days:</strong> ${od.numberOfDays || ''}</p>
                     <p><strong>Applied On:</strong> ${fmtDT(od.appliedDate)}</p>
                     <p><strong>Reason:</strong> ${od.reason || ''}</p>
+                    ${renderEventCoordinatorAckBoxHod(od)}
                     <p style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.06)">
                         <strong>HOD Status:</strong>
                         <span class="status-badge ${bdg(od.hodStatus)}" style="font-size:11px;padding:2px 10px;margin-left:6px">${od.hodStatus || 'Pending'}</span>
@@ -1143,6 +1181,36 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (alterEndInp)   alterEndInp.value           = od.endTime   || od.EndTime   || '';
         if (alterDaysInp)  alterDaysInp.value          = od.numberOfDays ?? '';
         recomputeDaysAndTime();
+
+        const ecDetailRow = document.getElementById('odDetailEventCoordRow');
+        const ecDetailVal = document.getElementById('odDetailEventCoordValue');
+        const ovDetailRow = document.getElementById('odDetailOverrideRow');
+        const ovDetailVal = document.getElementById('odDetailOverrideValue');
+        if (ecDetailRow && ecDetailVal) {
+            if (od.requiresEventCoordinatorAck) {
+                const ecStatus = od.eventCoordinatorStatus || 'Pending';
+                let ecHtml = `<span class="ec-badge ${ecBadgeClassHod(ecStatus)}">${escHtml(ecStatus)}</span>`;
+                if (od.eventCoordinatorName) ecHtml += ` <span style="margin-left:8px;">(${escHtml(od.eventCoordinatorName)})</span>`;
+                if (od.eventCoordinatorActionDate) ecHtml += `<div style="font-size:12px;opacity:0.8;margin-top:4px;">Action Date: ${escHtml(fmtDT(od.eventCoordinatorActionDate))}</div>`;
+                if (od.eventCoordinatorRemarks) ecHtml += `<div style="font-size:12px;opacity:0.9;margin-top:4px;">Remarks: ${escHtml(od.eventCoordinatorRemarks)}</div>`;
+                ecDetailVal.innerHTML = ecHtml;
+                ecDetailRow.style.display = 'flex';
+            } else {
+                ecDetailRow.style.display = 'none';
+            }
+        }
+        if (ovDetailRow && ovDetailVal) {
+            if (od.requiresEventCoordinatorAck && od.staffOverrideUsed) {
+                let ovHtml = `<span class="ec-badge pending">Staff Override Forwarded</span>`;
+                if (od.staffOverrideByName) ovHtml += ` <span style="margin-left:8px;">by ${escHtml(od.staffOverrideByName)}</span>`;
+                if (od.staffOverrideDate) ovHtml += `<div style="font-size:12px;opacity:0.8;margin-top:4px;">Date: ${escHtml(fmtDT(od.staffOverrideDate))}</div>`;
+                if (od.staffOverrideReason) ovHtml += `<div style="font-size:12px;opacity:0.9;margin-top:4px;">Reason: ${escHtml(od.staffOverrideReason)}</div>`;
+                ovDetailVal.innerHTML = ovHtml;
+                ovDetailRow.style.display = 'flex';
+            } else {
+                ovDetailRow.style.display = 'none';
+            }
+        }
 
         const facBadge = document.getElementById('odDetailFacultyStatus');
         if (facBadge) { facBadge.className = `badge-${bdg(od.facultyStatus)}`; facBadge.textContent = od.facultyStatus || 'Pending'; }

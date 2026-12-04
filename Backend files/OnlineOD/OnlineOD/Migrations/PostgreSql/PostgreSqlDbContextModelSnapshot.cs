@@ -273,6 +273,9 @@ namespace OnlineOD.Migrations.PostgreSql
                     b.Property<string>("CompetitionType")
                         .HasColumnType("text");
 
+                    b.Property<int?>("CompetitionTypeId")
+                        .HasColumnType("integer");
+
                     b.Property<string>("DateEditedBy")
                         .HasColumnType("text");
 
@@ -281,6 +284,24 @@ namespace OnlineOD.Migrations.PostgreSql
 
                     b.Property<string>("Event")
                         .HasColumnType("text");
+
+                    b.Property<DateTime?>("EventCoordinatorActionDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("EventCoordinatorId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("EventCoordinatorName")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<string>("EventCoordinatorRemarks")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("EventCoordinatorStatus")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
 
                     b.Property<string>("FacultyApprovedRegisterNumbers")
                         .HasColumnType("text");
@@ -300,6 +321,9 @@ namespace OnlineOD.Migrations.PostgreSql
 
                     b.Property<string>("HodApprovedRegisterNumbers")
                         .HasColumnType("text");
+
+                    b.Property<bool>("HodEmailSent")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("HodStatus")
                         .IsRequired()
@@ -332,8 +356,28 @@ namespace OnlineOD.Migrations.PostgreSql
                     b.Property<string>("RegisterNumbers")
                         .HasColumnType("text");
 
+                    b.Property<bool>("RequiresEventCoordinatorAck")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Section")
                         .HasColumnType("text");
+
+                    b.Property<int?>("StaffOverrideById")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("StaffOverrideByName")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<DateTime?>("StaffOverrideDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("StaffOverrideReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<bool>("StaffOverrideUsed")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("StartTime")
                         .HasColumnType("text");
@@ -357,6 +401,10 @@ namespace OnlineOD.Migrations.PostgreSql
                         .HasColumnType("text");
 
                     b.HasKey("OdId");
+
+                    b.HasIndex("CompetitionTypeId");
+
+                    b.HasIndex("EventCoordinatorStatus");
 
                     b.ToTable("OdApplies");
                 });
@@ -616,6 +664,16 @@ namespace OnlineOD.Migrations.PostgreSql
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("CompetitionType");
+                });
+
+            modelBuilder.Entity("OnlineOD.Models.OdApply", b =>
+                {
+                    b.HasOne("OnlineOD.Models.CompetitionType", "CompetitionTypeNavigation")
+                        .WithMany()
+                        .HasForeignKey("CompetitionTypeId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("CompetitionTypeNavigation");
                 });
 
             modelBuilder.Entity("OnlineOD.Models.Staff", b =>

@@ -14,6 +14,75 @@ document.addEventListener('DOMContentLoaded', async () => {
         return s[(v - 20) % 10] || s[v] || s[0];
     }
     const year = localStorage.getItem('userYear') || '';
+    let staffRole = (localStorage.getItem('staffRole') || '').trim();
+    let staffCompetitionTypeName = (localStorage.getItem('staffCompetitionTypeName') || '').trim();
+
+    function isEventCoordinatorRole() {
+        return staffRole === 'Event Coordinator';
+    }
+
+    function configureRoleUI() {
+        const ec = isEventCoordinatorRole();
+        const roleEl = document.getElementById('teacherRoleText');
+        const mobileTitle = document.querySelector('.mobile-title');
+        const secDetail = document.getElementById('teacherSectionDetail');
+        const yrDetail = document.getElementById('teacherYearDetail');
+        const compDetail = document.getElementById('teacherCompTypeDetail');
+        const compVal = document.getElementById('teacherCompType');
+
+        if (ec) {
+            if (roleEl) roleEl.textContent = 'Event Coordinator';
+            if (mobileTitle) mobileTitle.textContent = 'Event Coordinator';
+            if (secDetail) secDetail.style.display = 'none';
+            if (yrDetail) yrDetail.style.display = 'none';
+            if (compDetail) compDetail.style.display = '';
+            if (compVal) compVal.textContent = staffCompetitionTypeName || 'Competition Coordinator';
+        } else {
+            if (roleEl) roleEl.textContent = 'Faculty / Class Advisor';
+            if (mobileTitle) mobileTitle.textContent = 'Staff Dashboard';
+            if (secDetail) secDetail.style.display = '';
+            if (yrDetail) yrDetail.style.display = '';
+            if (compDetail) compDetail.style.display = 'none';
+        }
+
+        ['navCertificates', 'navStudents', 'navAnalytics'].forEach(id => {
+            const btn = document.getElementById(id);
+            if (!btn) return;
+            btn.classList.toggle('ec-hidden-nav', ec);
+            if (ec) btn.style.setProperty('display', 'none', 'important');
+            else btn.style.removeProperty('display');
+            const prev = btn.previousElementSibling;
+            if (prev && prev.classList.contains('nav-label')) {
+                prev.classList.toggle('ec-hidden-nav', ec);
+                if (ec) prev.style.setProperty('display', 'none', 'important');
+                else prev.style.removeProperty('display');
+            }
+        });
+    }
+
+    async function syncStaffProfile() {
+        try {
+            const res = await authFetch(`${API_BASE}/api/Faculty/${facultyId}?_=${Date.now()}`, { cache: 'no-store' });
+            if (!res.ok) return;
+            const p = await res.json();
+            if (p.staffRole !== undefined) {
+                staffRole = (p.staffRole || '').trim();
+                localStorage.setItem('staffRole', staffRole);
+            }
+            if (p.competitionTypeId !== undefined) {
+                localStorage.setItem('staffCompetitionTypeId', p.competitionTypeId ? String(p.competitionTypeId) : '');
+            }
+            if (p.competitionTypeName !== undefined) {
+                staffCompetitionTypeName = (p.competitionTypeName || '').trim();
+                localStorage.setItem('staffCompetitionTypeName', staffCompetitionTypeName);
+            }
+            configureRoleUI();
+        } catch (err) {
+            console.warn('Staff profile sync error:', err);
+        }
+    }
+
+    configureRoleUI();
 
     // ── Set faculty details ──
     setEl('teacherName', name);
@@ -901,15 +970,30 @@ document.addEventListener('DOMContentLoaded', async () => {
         from.setHours(0, 0, 0, 0);
         return today >= from;
     }
-    function isPendingOd(o)   { return o.facultyStatus === 'Pending' && !odHasStarted(o); }
-    function isNoActionOd(o)  { return o.facultyStatus === 'Pending' && odHasStarted(o); }
+    function getEcStatus(o) { return o.eventCoordinatorStatus || 'Pending'; }
+    function isPendingOd(o) {
+        if (isEventCoordinatorRole()) {
+            return getEcStatus(o) === 'Pending' && o.facultyStatus === 'Pending' && !odHasStarted(o);
+        }
+        return o.facultyStatus === 'Pending' && !odHasStarted(o);
+    }
+    function isNoActionOd(o) {
+        if (isEventCoordinatorRole()) {
+            return getEcStatus(o) === 'Pending' && (odHasStarted(o) || o.facultyStatus !== 'Pending');
+        }
+        return o.facultyStatus === 'Pending' && odHasStarted(o);
+    }
 
     function updateCounts(ods) {
         const total    = ods.length;
         const pending  = ods.filter(isPendingOd).length;
         const noAction = ods.filter(isNoActionOd).length;
-        const approved = ods.filter(o => o.facultyStatus === 'Approved').length;
-        const rejected = ods.filter(o => o.facultyStatus === 'Rejected').length;
+        const approved = isEventCoordinatorRole()
+            ? ods.filter(o => getEcStatus(o) === 'Approved').length
+            : ods.filter(o => o.facultyStatus === 'Approved').length;
+        const rejected = isEventCoordinatorRole()
+            ? ods.filter(o => getEcStatus(o) === 'Rejected').length
+            : ods.filter(o => o.facultyStatus === 'Rejected').length;
 
         if (statTotalEl)   statTotalEl.textContent   = total;
         if (statPendingEl) statPendingEl.textContent = pending;
@@ -964,9 +1048,22 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function applySectionMeta(filter) {
         const meta = sectionMeta[filter] || sectionMeta.pending;
-        setEl('sectionTitleText', meta.title);
-        setEl('emptyStateTitle', meta.emptyTitle);
-        setEl('emptyStateText', meta.emptyText);
+        if (isEventCoordinatorRole()) {
+            const ecTitles = {
+                pending:  { title: 'Pending Acknowledgements', emptyTitle: 'No Pending Acknowledgements', emptyText: 'No competition OD requests awaiting your acknowledgement.' },
+                ongoing:  { title: 'No Action Taken', emptyTitle: 'No Action Required', emptyText: 'No competition ODs missed the acknowledgement window or were already forwarded by Class Staff.' },
+                approved: { title: 'Accepted Acknowledgements', emptyTitle: 'No Accepted ODs', emptyText: 'You have not approved any competition OD acknowledgements yet.' },
+                rejected: { title: 'Rejected Acknowledgements', emptyTitle: 'No Rejected ODs', emptyText: 'You have not rejected any competition OD acknowledgements yet.' }
+            };
+            const ecMeta = ecTitles[filter] || meta;
+            setEl('sectionTitleText', ecMeta.title);
+            setEl('emptyStateTitle', ecMeta.emptyTitle);
+            setEl('emptyStateText', ecMeta.emptyText);
+        } else {
+            setEl('sectionTitleText', meta.title);
+            setEl('emptyStateTitle', meta.emptyTitle);
+            setEl('emptyStateText', meta.emptyText);
+        }
         const iconEl = document.getElementById('sectionTitleIcon');
         if (iconEl) iconEl.innerHTML = meta.icon;
     }
@@ -1054,8 +1151,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         let filtered;
         if      (filter === 'pending')  filtered = allODs.filter(isPendingOd);
         else if (filter === 'ongoing')  filtered = allODs.filter(isNoActionOd);
-        else if (filter === 'approved') filtered = allODs.filter(o => o.facultyStatus === 'Approved');
-        else if (filter === 'rejected') filtered = allODs.filter(o => o.facultyStatus === 'Rejected');
+        else if (filter === 'approved') filtered = allODs.filter(o => isEventCoordinatorRole() ? getEcStatus(o) === 'Approved' : o.facultyStatus === 'Approved');
+        else if (filter === 'rejected') filtered = allODs.filter(o => isEventCoordinatorRole() ? getEcStatus(o) === 'Rejected' : o.facultyStatus === 'Rejected');
         else filtered = allODs;
 
         filtered = filterByPeriod(filtered, currentPeriod);
@@ -1100,6 +1197,43 @@ document.addEventListener('DOMContentLoaded', async () => {
     // into onclick attributes.
     let odsById = {};
 
+    function ecBadgeClass(status) {
+        const s = (status || '').trim().toLowerCase();
+        if (s === 'approved') return 'approved';
+        if (s === 'rejected') return 'rejected';
+        if (s === 'not assigned') return 'unassigned';
+        return 'pending';
+    }
+
+    function renderEventCoordinatorAckBox(od) {
+        if (!od || !od.requiresEventCoordinatorAck) return '';
+        const ecStatus = od.eventCoordinatorStatus || 'Pending';
+        const ecName = od.eventCoordinatorName ? escHtml(od.eventCoordinatorName) : 'Not Assigned';
+        const ackDate = od.eventCoordinatorActionDate ? fmtDT(od.eventCoordinatorActionDate) : '';
+        const remarks = od.eventCoordinatorRemarks ? escHtml(od.eventCoordinatorRemarks) : '';
+
+        let metaLines = `<div class="ec-ack-meta"><strong>Coordinator:</strong> ${ecName}`;
+        if (od.competitionType) metaLines += ` &nbsp;|&nbsp; <strong>Type:</strong> ${escHtml(od.competitionType)}`;
+        metaLines += `</div>`;
+        if (ackDate) metaLines += `<div class="ec-ack-meta"><strong>Acknowledged On:</strong> ${escHtml(ackDate)}</div>`;
+        if (remarks) metaLines += `<div class="ec-ack-meta"><strong>Remarks:</strong> ${remarks}</div>`;
+
+        let overrideHtml = '';
+        if (od.staffOverrideUsed) {
+            overrideHtml = `<div class="ec-override-tag"><strong>Staff Override Forwarded</strong>${od.staffOverrideByName ? ' by ' + escHtml(od.staffOverrideByName) : ''}${od.staffOverrideReason ? ' — ' + escHtml(od.staffOverrideReason) : ''}</div>`;
+        }
+
+        return `
+            <div class="ec-ack-box">
+                <div class="ec-ack-header">
+                    <strong>Event Coordinator Acknowledgement:</strong>
+                    <span class="ec-badge ${ecBadgeClass(ecStatus)}">${escHtml(ecStatus)}</span>
+                </div>
+                ${metaLines}
+                ${overrideHtml}
+            </div>`;
+    }
+
     function renderODs(ods, filter) {
         const container = document.getElementById('requestsContainer');
         const empty     = document.getElementById('emptyState');
@@ -1112,17 +1246,19 @@ document.addEventListener('DOMContentLoaded', async () => {
             return;
         }
         if (empty) empty.style.display = 'none';
+        const isEc = isEventCoordinatorRole();
         ods.forEach(od => { odsById[od.odId] = od; });
         if (container) container.innerHTML = ods.map(od => {
             const countdown = odDateCountdownLabel(od.fromDate, od.toDate);
             const userSec = (localStorage.getItem('userSection') || section || '').trim().toLowerCase();
-            const isMySec = userSec && (od.section || '').trim().toLowerCase() === userSec;
+            const isMySec = !isEc && userSec && (od.section || '').trim().toLowerCase() === userSec;
             const secBadgeHtml = od.section ? `<span class="status-badge" style="font-size:10px;padding:2px 8px;margin-left:4px;${isMySec ? 'background:rgba(16,185,129,0.2);color:#10b981;border:1px solid rgba(16,185,129,0.4);font-weight:600' : 'background:rgba(255,255,255,0.08);color:#94a3b8;border:1px solid rgba(255,255,255,0.12)'}">${isMySec ? '⭐ My ' : ''}Sec ${od.section}</span>` : '';
             const missingCerts = od.missingPreviousCertificates || od.MissingPreviousCertificates || [];
             const members = (od.registerNumbers || od.RegisterNumbers || '').split(',').map(r => r.trim()).filter(r => r);
             const totalGroupMembersCount = od.isGroupOd ? (members.length || 1) : 1;
             const missingCertBannerHtml = window.renderMissingCertWarningHtml ? window.renderMissingCertWarningHtml(missingCerts, od.isGroupOd, totalGroupMembersCount) : '';
             const regHtml = window.renderRegHover ? window.renderRegHover(od.registerNumber, od.studentName) : (od.registerNumber || '');
+            const topStatus = isEc ? (od.eventCoordinatorStatus || 'Pending') : (od.facultyStatus || 'Pending');
 
             return `
             <div class="request-card" data-odid="${od.odId}">
@@ -1134,7 +1270,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                         <h3>${od.studentName || ''} ${od.isGroupOd ? `<span class="status-badge" style="font-size:10px;padding:2px 8px;margin-left:6px;background:rgba(99,102,241,0.15);color:#a5b4fc;border:1px solid rgba(99,102,241,0.3)">GROUP: ${od.groupName || ''}</span>` : ''} ${od.competitionType ? `<span class="competition-tag" title="Competition Type" style="font-size:10px;padding:2px 8px;margin-left:4px">${escCompType(od.competitionType)}</span>` : ''} ${secBadgeHtml}</h3>
                         <p>${regHtml} &bull; ${od.department || ''} &bull; Year ${od.year || ''}${od.section ? ' &bull; Sec ' + od.section : ''}</p>
                     </div>
-                    <span class="status-badge ${bdg(od.facultyStatus)}">${od.facultyStatus || 'Pending'}</span>
+                    <span class="status-badge ${bdg(topStatus)}">${escHtml(topStatus)}</span>
                 </div>
                 <div class="card-body">
                     <p><strong>OD #:</strong> ${window.formatOdId ? window.formatOdId(od.odId) : od.odId}</p>
@@ -1143,15 +1279,38 @@ document.addEventListener('DOMContentLoaded', async () => {
                     <p><strong>Dates:</strong> ${fmtDate(od.fromDate)} → ${fmtDate(od.toDate)} &nbsp;|&nbsp; <strong>Days:</strong> ${od.numberOfDays || ''}</p>
                     <p><strong>Applied On:</strong> ${fmtDT(od.appliedDate)}</p>
                     <p><strong>Reason:</strong> ${od.reason || ''}</p>
+                    ${renderEventCoordinatorAckBox(od)}
+                    ${isEc ? `
+                    <p style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.06)">
+                        <strong>Class Staff Status:</strong>
+                        <span class="status-badge ${bdg(od.facultyStatus)}" style="font-size:11px;padding:2px 10px;margin-left:6px">${od.facultyStatus || 'Pending'}</span>
+                        &nbsp;&nbsp;<strong>HOD Status:</strong>
+                        <span class="status-badge ${bdg(od.hodStatus)}" style="font-size:11px;padding:2px 10px;margin-left:6px">${od.hodStatus || 'Pending'}</span>
+                    </p>` : `
                     <p style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.06)">
                         <strong>HOD Status:</strong>
                         <span class="status-badge ${bdg(od.hodStatus)}" style="font-size:11px;padding:2px 10px;margin-left:6px">${od.hodStatus || 'Pending'}</span>
-                    </p>
+                    </p>`}
                     ${od.isGroupOd ? renderMemberChips(od) : ''}
                 </div>
                 <div class="card-actions">
                     <button type="button" class="view-details-btn" data-odid="${od.odId}">View Details</button>
                     ${(() => {
+                        if (isEc) {
+                            const ecStat = od.eventCoordinatorStatus || 'Pending';
+                            if (ecStat !== 'Pending') return '';
+                            if (od.facultyStatus !== 'Pending') {
+                                return `<p class="od-ongoing-lock-note">Class Staff has already decided this OD application.</p>`;
+                            }
+                            if (countdown.cls === 'od-countdown-ongoing' || countdown.cls === 'od-countdown-done') {
+                                const msg = countdown.cls === 'od-countdown-done'
+                                    ? 'This OD has already ended — acknowledgement window is closed.'
+                                    : 'This OD is already ongoing — acknowledgement window is closed.';
+                                return `<p class="od-ongoing-lock-note">${msg}</p>`;
+                            }
+                            return `<button class="btn-approve" onclick="acknowledgeOD(${od.odId},'Approved','${esc(od.studentName)}')">✓ Approve Acknowledgement</button>
+                    <button class="btn-reject"  onclick="acknowledgeOD(${od.odId},'Rejected','${esc(od.studentName)}')">✕ Reject Acknowledgement</button>`;
+                        }
                         if (od.facultyStatus !== 'Pending') return '';
                         if (countdown.cls === 'od-countdown-ongoing' || countdown.cls === 'od-countdown-done') {
                             const msg = countdown.cls === 'od-countdown-done'
@@ -1167,7 +1326,10 @@ document.addEventListener('DOMContentLoaded', async () => {
                             return `<p class="od-ongoing-lock-note">You've already decided for your class — waiting on another section's staff.</p>`;
                         }
                         const label = od.isGroupOd ? ' My Class' : '';
-                        return `<button class="btn-approve" onclick="approveOD(${od.odId},'${esc(od.studentName)}')">✓ Approve${label}</button>
+                        const pendingBanner = (od.requiresEventCoordinatorAck && (od.eventCoordinatorStatus || '') === 'Pending')
+                            ? `<div class="ec-pending-banner">⏳ Event Coordinator acknowledgement is Pending</div>`
+                            : '';
+                        return `${pendingBanner}<button class="btn-approve" onclick="approveOD(${od.odId},'${esc(od.studentName)}')">✓ Approve${label}</button>
                     <button class="btn-reject"  onclick="rejectOD(${od.odId},'${esc(od.studentName)}')">✕ Reject${label}</button>`;
                     })()}
                 </div>
@@ -1229,9 +1391,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         setEl('odDetailApplied', fmtDT(od.appliedDate));
         setEl('odDetailReason', od.reason || 'No reason provided');
 
-        // Alter-days panel — only show Edit button for still-pending ODs
+        // Alter-days panel — only show Edit button for still-pending ODs (never for Event Coordinator)
         alterDaysOdId = od.odId;
-        const isPending = od.facultyStatus === 'Pending';
+        const isPending = !isEventCoordinatorRole() && od.facultyStatus === 'Pending';
         if (editDatesRow)  editDatesRow.style.display  = isPending ? 'flex' : 'none';
         if (alterPanel)    alterPanel.style.display    = 'none';
         if (alterFromInp)  alterFromInp.value          = toInputDate(od.fromDate);
@@ -1240,6 +1402,36 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (alterEndInp)   alterEndInp.value           = od.endTime || '';
         if (alterDaysInp)  alterDaysInp.value          = od.numberOfDays ?? '';
         recomputeDaysAndTime();
+
+        const ecDetailRow = document.getElementById('odDetailEventCoordRow');
+        const ecDetailVal = document.getElementById('odDetailEventCoordValue');
+        const ovDetailRow = document.getElementById('odDetailOverrideRow');
+        const ovDetailVal = document.getElementById('odDetailOverrideValue');
+        if (ecDetailRow && ecDetailVal) {
+            if (od.requiresEventCoordinatorAck) {
+                const ecStatus = od.eventCoordinatorStatus || 'Pending';
+                let ecHtml = `<span class="ec-badge ${ecBadgeClass(ecStatus)}">${escHtml(ecStatus)}</span>`;
+                if (od.eventCoordinatorName) ecHtml += ` <span style="margin-left:8px;">(${escHtml(od.eventCoordinatorName)})</span>`;
+                if (od.eventCoordinatorActionDate) ecHtml += `<div style="font-size:12px;opacity:0.8;margin-top:4px;">Action Date: ${escHtml(fmtDT(od.eventCoordinatorActionDate))}</div>`;
+                if (od.eventCoordinatorRemarks) ecHtml += `<div style="font-size:12px;opacity:0.9;margin-top:4px;">Remarks: ${escHtml(od.eventCoordinatorRemarks)}</div>`;
+                ecDetailVal.innerHTML = ecHtml;
+                ecDetailRow.style.display = 'flex';
+            } else {
+                ecDetailRow.style.display = 'none';
+            }
+        }
+        if (ovDetailRow && ovDetailVal) {
+            if (od.requiresEventCoordinatorAck && od.staffOverrideUsed) {
+                let ovHtml = `<span class="ec-badge pending">Staff Override Forwarded</span>`;
+                if (od.staffOverrideByName) ovHtml += ` <span style="margin-left:8px;">by ${escHtml(od.staffOverrideByName)}</span>`;
+                if (od.staffOverrideDate) ovHtml += `<div style="font-size:12px;opacity:0.8;margin-top:4px;">Date: ${escHtml(fmtDT(od.staffOverrideDate))}</div>`;
+                if (od.staffOverrideReason) ovHtml += `<div style="font-size:12px;opacity:0.9;margin-top:4px;">Reason: ${escHtml(od.staffOverrideReason)}</div>`;
+                ovDetailVal.innerHTML = ovHtml;
+                ovDetailRow.style.display = 'flex';
+            } else {
+                ovDetailRow.style.display = 'none';
+            }
+        }
 
         const facBadge = document.getElementById('odDetailFacultyStatus');
         if (facBadge) { facBadge.className = `badge-${bdg(od.facultyStatus)}`; facBadge.textContent = od.facultyStatus || 'Pending'; }
@@ -1665,7 +1857,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             const memberSection = reg.toLowerCase() === (od.registerNumber || '').toLowerCase()
                 ? (od.section || od.Section || '')
                 : (known?.section || '');
-            const isMine = memberDept.trim().toLowerCase() === (dept || '').trim().toLowerCase()
+            const isMine = !isEventCoordinatorRole()
+                && memberDept.trim().toLowerCase() === (dept || '').trim().toLowerCase()
                 && memberSection.trim().toLowerCase() === (section || '').trim().toLowerCase();
 
             const label = `${reg}${known?.name ? ' — ' + known.name : ''}${memberSection ? ` (Sec ${memberSection})` : ''}`;
@@ -1742,18 +1935,30 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Auto-refresh disabled — use the manual Refresh button instead.
 
     // ── Custom Themed Confirmation Modal ──────────────────────────────────────
-    function showConfirmModal({ title, message, icon = '❓', confirmText = 'Confirm', cancelText = 'Cancel', isDanger = false, isSuccess = false }) {
+    let lastModalRemarks = '';
+    function showConfirmModal({ title, message, icon = '❓', confirmText = 'Confirm', cancelText = 'Cancel', isDanger = false, isSuccess = false, showRemarks = false, remarksLabel = 'Remarks (Optional)', remarksPlaceholder = 'Enter optional remarks...' }) {
         return new Promise((resolve) => {
+            lastModalRemarks = '';
             const overlay = document.getElementById('modalOverlay');
             const titleEl = document.getElementById('modalTitle');
             const msgEl   = document.getElementById('modalMessage');
             const iconEl  = document.getElementById('modalIcon');
             const confirmBtn = document.getElementById('modalConfirm');
             const cancelBtn  = document.getElementById('modalCancel');
+            const remarksWrap  = document.getElementById('modalRemarksWrap');
+            const remarksLbl   = document.getElementById('modalRemarksLabel');
+            const remarksInput = document.getElementById('modalRemarksInput');
 
             if (!overlay || !confirmBtn || !cancelBtn) {
                 resolve(true);
                 return;
+            }
+
+            if (remarksWrap) remarksWrap.style.display = showRemarks ? 'block' : 'none';
+            if (remarksLbl)  remarksLbl.textContent = remarksLabel;
+            if (remarksInput) {
+                remarksInput.placeholder = remarksPlaceholder;
+                remarksInput.value = '';
             }
 
             const detailsEl = document.getElementById('modalDetails');
@@ -1793,14 +1998,20 @@ document.addEventListener('DOMContentLoaded', async () => {
             const cleanup = () => {
                 overlay.classList.remove('active');
                 overlay.style.display = 'none';
+                if (remarksWrap) remarksWrap.style.display = 'none';
                 confirmBtn.removeEventListener('click', onConfirm);
                 cancelBtn.removeEventListener('click', onCancel);
                 overlay.removeEventListener('click', onOverlayClick);
                 if (closeBtn) closeBtn.removeEventListener('click', onCancel);
             };
 
-            const onConfirm = () => { cleanup(); resolve(true); };
-            const onCancel  = () => { cleanup(); resolve(false); };
+            const onConfirm = () => {
+                const remarksEl = document.getElementById('modalRemarksInput');
+                lastModalRemarks = remarksEl ? remarksEl.value.trim() : '';
+                cleanup();
+                resolve(true);
+            };
+            const onCancel  = () => { lastModalRemarks = ''; cleanup(); resolve(false); };
 
             confirmBtn.addEventListener('click', onConfirm);
             cancelBtn.addEventListener('click', onCancel);
@@ -1812,7 +2023,78 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     }
 
+    async function promptOverrideDialog(ecStatus, ecName, actionLabel) {
+        if (ecStatus === 'Rejected') {
+            return await showConfirmModal({
+                title: 'Event Coordinator Rejected Acknowledgement',
+                message: `Event Coordinator${ecName ? ' (' + ecName + ')' : ''} rejected the acknowledgement for this competition OD application.\n\nDo you still want to ${actionLabel === 'Rejected' ? 'reject' : 'approve and forward'} this application to the HOD?`,
+                icon: '⚠️',
+                confirmText: 'Yes, Forward to HOD',
+                cancelText: 'Cancel',
+                isDanger: true,
+                showRemarks: true,
+                remarksLabel: 'Override Reason (Optional)',
+                remarksPlaceholder: 'Optional reason for overriding Event Coordinator rejection...'
+            });
+        }
+        return await showConfirmModal({
+            title: 'Event Coordinator Acknowledgement Pending',
+            message: 'Event Coordinator has not acknowledged this OD application yet.\n\nDo you still want to forward this application to the HOD for final approval?',
+            icon: '⚠️',
+            confirmText: 'Yes, Forward to HOD',
+            cancelText: 'Wait for Event Coordinator',
+            isDanger: false,
+            showRemarks: true,
+            remarksLabel: 'Override Reason (Optional)',
+            remarksPlaceholder: 'Optional reason for proceeding before Event Coordinator acknowledgement...'
+        });
+    }
+
+    window.acknowledgeOD = async (odId, ackStatus, studentName) => {
+        const isApprove = ackStatus === 'Approved';
+        const ok = await showConfirmModal({
+            title: isApprove ? 'Approve Competition Acknowledgement?' : 'Reject Competition Acknowledgement?',
+            message: isApprove
+                ? `Approve Event Coordinator acknowledgement for ${studentName || 'this student'}?`
+                : `Reject Event Coordinator acknowledgement for ${studentName || 'this student'}?`,
+            icon: isApprove ? '✅' : '⚠️',
+            confirmText: isApprove ? 'Approve Acknowledgement' : 'Reject Acknowledgement',
+            cancelText: 'Cancel',
+            isDanger: !isApprove,
+            isSuccess: isApprove,
+            showRemarks: true,
+            remarksLabel: 'Acknowledgement Remarks (Optional)',
+            remarksPlaceholder: 'Optional notes for Class Staff / record...'
+        });
+        if (!ok) return;
+
+        try {
+            const res = await authFetch(`${API_BASE}/api/Faculty/EventCoordinatorAck/${odId}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ status: ackStatus, remarks: lastModalRemarks || null })
+            });
+            if (res.ok) {
+                showToast('success', `Event Coordinator acknowledgement ${ackStatus.toLowerCase()}!`);
+                await loadODs();
+            } else {
+                const errObj = await res.json().catch(() => null);
+                const errText = errObj?.message || errObj?.error || 'Failed to record acknowledgement.';
+                showToast('error', errText);
+            }
+        } catch (err) {
+            console.error(err);
+            showToast('error', 'Network error while submitting acknowledgement');
+        }
+    };
+
     window.approveOD = async (odId, name) => {
+        const od = odsById[odId];
+        if (od && od.requiresEventCoordinatorAck && (od.eventCoordinatorStatus === 'Pending' || od.eventCoordinatorStatus === 'Rejected')) {
+            const ok = await promptOverrideDialog(od.eventCoordinatorStatus, od.eventCoordinatorName, 'Approved');
+            if (ok) await updateStatus(odId, 'Approved', true, lastModalRemarks);
+            return;
+        }
         const ok = await showConfirmModal({
             title: 'Approve OD?',
             message: `Are you sure you want to approve the OD request for ${name || 'this student'}?`,
@@ -1822,10 +2104,16 @@ document.addEventListener('DOMContentLoaded', async () => {
             isDanger: false,
             isSuccess: true
         });
-        if (ok) await updateStatus(odId, 'Approved');
+        if (ok) await updateStatus(odId, 'Approved', false, '');
     };
 
     window.rejectOD = async (odId, name) => {
+        const od = odsById[odId];
+        if (od && od.requiresEventCoordinatorAck && od.eventCoordinatorStatus === 'Pending') {
+            const ok = await promptOverrideDialog('Pending', od.eventCoordinatorName, 'Rejected');
+            if (ok) await updateStatus(odId, 'Rejected', true, lastModalRemarks);
+            return;
+        }
         const ok = await showConfirmModal({
             title: 'Reject OD?',
             message: `Are you sure you want to reject the OD request for ${name || 'this student'}?`,
@@ -1834,7 +2122,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             cancelText: 'Cancel',
             isDanger: true
         });
-        if (ok) await updateStatus(odId, 'Rejected');
+        if (ok) await updateStatus(odId, 'Rejected', false, '');
     };
 
     // ── Verify certificate
@@ -1859,11 +2147,26 @@ document.addEventListener('DOMContentLoaded', async () => {
         } catch (err) { console.error(err); showToast('error', 'Network error'); }
     };
 
-    async function updateStatus(odId, status) {
+    async function updateStatus(odId, status, overrideAck = false, overrideReason = '') {
         try {
-            const res = await authFetch(`${API_BASE}/api/Faculty/Approve/${odId}?status=${status}&staffId=${facultyId}`, {
+            let url = `${API_BASE}/api/Faculty/Approve/${odId}?status=${status}&staffId=${facultyId}`;
+            if (overrideAck) {
+                url += `&overrideAck=true&overrideReason=${encodeURIComponent(overrideReason || '')}`;
+            }
+            const res = await authFetch(url, {
                 method: 'PUT', headers: { 'Content-Type': 'application/json' }
             });
+            if (res.status === 409 && !overrideAck) {
+                const errData = await res.json().catch(() => null);
+                if (errData && errData.requiresOverride) {
+                    const od = odsById[odId];
+                    const ok = await promptOverrideDialog(errData.eventCoordinatorStatus || 'Pending', od?.eventCoordinatorName, status);
+                    if (ok) {
+                        await updateStatus(odId, status, true, lastModalRemarks);
+                    }
+                    return;
+                }
+            }
             if (res.ok) {
                 const data = await res.json().catch(() => null);
                 if (data && data.facultyStatus === 'Pending') {
@@ -1878,6 +2181,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 if (odsById[odId]) {
                     odsById[odId].facultyStatus = status;
                     if (data && data.facultyStatus) odsById[odId].facultyStatus = data.facultyStatus;
+                    if (data && data.staffOverrideUsed !== undefined) odsById[odId].staffOverrideUsed = data.staffOverrideUsed;
                 }
                 if (odDetailOverlay?.classList.contains('active')) {
                     const facBadge = document.getElementById('odDetailFacultyStatus');
@@ -1889,7 +2193,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                 await loadODs();
             } else {
                 const errText = await res.text().catch(() => '');
-                showToast('error', errText || 'Failed to update');
+                let msg = errText;
+                try { const parsed = JSON.parse(errText); msg = parsed.message || errText; } catch {}
+                showToast('error', msg || 'Failed to update');
             }
         } catch (err) { console.error(err); showToast('error', 'Network error'); }
     }
@@ -2958,21 +3264,24 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     });
 
+    await syncStaffProfile();
     loadODs();
-    // Load the certificates badge count in the background too, so it's ready before the tab is clicked
-    loadCertificates();
     loadStudentLookup();
-    initReportSearch();
-    // Preload my students count for badge
-    (async () => {
-        try {
-            const url = `${API_BASE}/api/Student/BySection?department=${encodeURIComponent(dept)}` +
-                        `${section ? `&section=${encodeURIComponent(section)}` : ''}&_=${Date.now()}`;
-            const res = await authFetch(url, { cache: 'no-store' });
-            if (res.ok) {
-                const data = await res.json();
-                setEl('studentsCount', data.length);
-            }
-        } catch {}
-    })();
+    if (!isEventCoordinatorRole()) {
+        // Load the certificates badge count in the background too, so it's ready before the tab is clicked
+        loadCertificates();
+        initReportSearch();
+        // Preload my students count for badge
+        (async () => {
+            try {
+                const url = `${API_BASE}/api/Student/BySection?department=${encodeURIComponent(dept)}` +
+                            `${section ? `&section=${encodeURIComponent(section)}` : ''}&_=${Date.now()}`;
+                const res = await authFetch(url, { cache: 'no-store' });
+                if (res.ok) {
+                    const data = await res.json();
+                    setEl('studentsCount', data.length);
+                }
+            } catch {}
+        })();
+    }
 });

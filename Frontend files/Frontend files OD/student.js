@@ -22,6 +22,66 @@ async function loadStudentNameLookup() {
 }
 
 let activeEventsList = [];
+let competitionTypesList = [];
+
+function populateCompetitionTypeDropdown(selectId, selectedVal) {
+    const sel = document.getElementById(selectId);
+    if (!sel) return;
+    const prev = selectedVal !== undefined ? selectedVal : sel.value;
+    let html = `<option value="" disabled selected hidden>Select competition type...</option>`;
+    competitionTypesList.forEach(ct => {
+        const name = (ct.name || ct.Name || '').trim();
+        const id = ct.id ?? ct.Id ?? '';
+        if (name) {
+            html += `<option value="${escapeHtml(name)}" data-ctid="${id}">${escapeHtml(name)}</option>`;
+        }
+    });
+    if (!competitionTypesList.some(ct => (ct.name || ct.Name || '').trim().toLowerCase() === 'other')) {
+        html += `<option value="Other" data-ctid="">Other</option>`;
+    }
+    sel.innerHTML = html;
+    if (prev) sel.value = prev;
+}
+
+async function loadCompetitionTypes() {
+    try {
+        const res = await authFetch(`${API_BASE}/api/Settings/CompetitionTypes?_=${Date.now()}`);
+        competitionTypesList = res.ok ? await res.json() : [];
+    } catch { competitionTypesList = []; }
+
+    populateCompetitionTypeDropdown('competitionType');
+    populateCompetitionTypeDropdown('groupCompetitionType');
+    populateCompetitionTypeDropdown('editGroupCompetitionType');
+}
+
+function applyCompetitionTypeForEvent(eventVal, compSelectId) {
+    const compSel = document.getElementById(compSelectId);
+    if (!compSel) return;
+
+    if (eventVal === '__other__') {
+        const otherOpt = Array.from(compSel.options).find(o => o.value.toLowerCase() === 'other');
+        if (otherOpt) compSel.value = otherOpt.value;
+        return;
+    }
+
+    if (eventVal && eventVal.trim()) {
+        const ev = activeEventsList.find(e =>
+            (e.eventName || e.EventName || '').trim().toLowerCase() === eventVal.trim().toLowerCase()
+        );
+        if (ev) {
+            const ctId = ev.competitionTypeId ?? ev.CompetitionTypeId;
+            const ctName = (ev.competitionTypeName || ev.CompetitionTypeName || ev.competitionType || ev.CompetitionType || '').trim();
+            let matchedOpt = null;
+            if (ctId) {
+                matchedOpt = Array.from(compSel.options).find(o => String(o.dataset?.ctid || '') === String(ctId));
+            }
+            if (!matchedOpt && ctName) {
+                matchedOpt = Array.from(compSel.options).find(o => o.value.toLowerCase() === ctName.toLowerCase());
+            }
+            if (matchedOpt) compSel.value = matchedOpt.value;
+        }
+    }
+}
 
 function escapeHtml(str) {
     return String(str ?? '').replace(/[&<>"']/g, c => ({
@@ -201,6 +261,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // ── Parallelized background data loading ──
     loadStudentNameLookup();
+    loadCompetitionTypes();
     loadActiveEvents();
 
     const myDeptCached = (localStorage.getItem('userDept') || '').trim();
@@ -1002,6 +1063,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 if (customEventWrap) customEventWrap.style.display = 'none';
             }
             populateCollegesForEvent(val, 'collegeName');
+            applyCompetitionTypeForEvent(val, 'competitionType');
             if (customCollegeWrap) customCollegeWrap.style.display = 'none';
             if (customCollegeInput) customCollegeInput.value = '';
         });
@@ -1036,6 +1098,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 if (grpCustomEventWrap) grpCustomEventWrap.style.display = 'none';
             }
             populateCollegesForEvent(val, 'groupCollegeName');
+            applyCompetitionTypeForEvent(val, 'groupCompetitionType');
             if (grpCustomCollegeWrap) grpCustomCollegeWrap.style.display = 'none';
             if (grpCustomCollegeInput) grpCustomCollegeInput.value = '';
         });
@@ -1156,6 +1219,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             showToast('error', 'Selected range contains no working days'); return;
         }
 
+        const soloCompSel = document.getElementById('competitionType');
+        const soloCompOpt = soloCompSel?.options[soloCompSel.selectedIndex];
+        const soloCtIdRaw = soloCompOpt?.dataset?.ctid ? parseInt(soloCompOpt.dataset.ctid, 10) : null;
+        const soloIsOtherEvent = (soloEventSel?.value === '__other__') || (!soloCtIdRaw && competitionType.toLowerCase() === 'other');
+
         const odData = {
             studentId:       parsedStudentId,
             studentName:     localStorage.getItem('userName')       || '',
@@ -1167,6 +1235,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             numberOfDays:    days,
             event,
             competitionType,
+            competitionTypeId: soloIsOtherEvent ? null : (Number.isFinite(soloCtIdRaw) ? soloCtIdRaw : null),
+            isOtherEvent:    soloIsOtherEvent,
             collegeIndustry: college,
             reason,
             startTime:       startTime || null,
@@ -1187,6 +1257,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const created = await res.json();
                 console.log('OD created successfully:', created);
                 showToast('success', 'OD submitted successfully!');
+                if (res.headers.get('X-EventCoord-Status') === 'unassigned') {
+                    showToast('info', res.headers.get('X-EventCoord-Detail') || 'No Event Coordinator is assigned for this Competition Type in your department. Your Class Staff will review it directly.', 'Notice');
+                }
                 // The OD itself always saves fine even if the notification
                 // email fails (e.g. no matching class teacher, SMTP error) —
                 // surface that separately so the student knows to follow up.
@@ -1311,6 +1384,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             showToast('error', 'Selected range contains no working days'); return;
         }
 
+        const grpCompSel = document.getElementById('groupCompetitionType');
+        const grpCompOpt = grpCompSel?.options[grpCompSel.selectedIndex];
+        const grpCtIdRaw = grpCompOpt?.dataset?.ctid ? parseInt(grpCompOpt.dataset.ctid, 10) : null;
+        const grpIsOtherEvent = (grpEventSel?.value === '__other__') || (!grpCtIdRaw && groupCompetitionType.toLowerCase() === 'other');
+
         const odData = {
             studentId:       parsedStudentId,
             studentName:     localStorage.getItem('userName')       || '',
@@ -1324,6 +1402,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             collegeIndustry: college,
             reason,
             competitionType: groupCompetitionType,
+            competitionTypeId: grpIsOtherEvent ? null : (Number.isFinite(grpCtIdRaw) ? grpCtIdRaw : null),
+            isOtherEvent:    grpIsOtherEvent,
             isGroupOd:       true,
             groupName:       groupName,
             registerNumbers: regNumbers.join(','),
@@ -1349,6 +1429,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
             if (res.ok) {
                 showToast('success', 'Group OD submitted successfully!');
+                if (res.headers.get('X-EventCoord-Status') === 'unassigned') {
+                    showToast('info', res.headers.get('X-EventCoord-Detail') || 'No Event Coordinator is assigned for this Competition Type in your department. Your Class Staff will review it directly.', 'Notice');
+                }
                 if (res.headers.get('X-Email-Status') === 'failed') {
                     showToast('error', `OD saved, but staff wasn't emailed — ${res.headers.get('X-Email-Detail') || 'unknown error'}. Contact your class teacher directly.`);
                 }
@@ -1538,6 +1621,32 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (overallBadge) {
             overallBadge.className = `badge-${overall}`;
             overallBadge.textContent = iAmRejected ? 'Rejected (You)' : overallLabel(myFacultyStatus, hodStatus);
+        }
+
+        const reqEcAck = !!(od.RequiresEventCoordinatorAck ?? od.requiresEventCoordinatorAck);
+        const modalEcRow = document.getElementById('modalEventCoordRow');
+        const modalEcVal = document.getElementById('modalEventCoordValue');
+        if (modalEcRow && modalEcVal) {
+            if (reqEcAck) {
+                const ecStatus = od.EventCoordinatorStatus ?? od.eventCoordinatorStatus ?? 'Pending';
+                const ecName = od.EventCoordinatorName ?? od.eventCoordinatorName ?? '';
+                const ecDate = od.EventCoordinatorActionDate ?? od.eventCoordinatorActionDate ?? '';
+                const ecRemarks = od.EventCoordinatorRemarks ?? od.eventCoordinatorRemarks ?? '';
+                const ecBadgeClass = ecStatus === 'Approved' ? 'approved' : ecStatus === 'Rejected' ? 'rejected' : 'pending';
+                let html = `<span class="badge-${ecBadgeClass}">${escapeHtml(ecStatus)}</span>`;
+                if (ecName) html += ` <span style="margin-left:8px;opacity:0.85;">(${escapeHtml(ecName)})</span>`;
+                if (ecDate) {
+                    const d = new Date(ecDate);
+                    html += `<div style="font-size:12px;opacity:0.75;margin-top:4px;">Action Date: ${escapeHtml(isNaN(d.getTime()) ? ecDate : d.toLocaleString())}</div>`;
+                }
+                if (ecRemarks) {
+                    html += `<div style="font-size:12px;opacity:0.85;margin-top:4px;">Remarks: ${escapeHtml(ecRemarks)}</div>`;
+                }
+                modalEcVal.innerHTML = html;
+                modalEcRow.style.display = '';
+            } else {
+                modalEcRow.style.display = 'none';
+            }
         }
 
         const facBadge = document.getElementById('modalFacultyStatus');
@@ -1836,7 +1945,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         document.getElementById('editGroupToDate').value = toInputDateStr(od.ToDate ?? od.toDate);
         document.getElementById('editGroupCollegeName').value = od.CollegeIndustry ?? od.collegeIndustry ?? '';
         document.getElementById('editGroupEventName').value = od.Event ?? od.event ?? '';
-        document.getElementById('editGroupCompetitionType').value = od.CompetitionType ?? od.competitionType ?? '';
+        populateCompetitionTypeDropdown('editGroupCompetitionType', od.CompetitionType ?? od.competitionType ?? '');
         document.getElementById('editGroupName').value = od.GroupName ?? od.groupName ?? '';
         document.getElementById('editGroupReason').value = od.Reason ?? od.reason ?? '';
 
@@ -1940,6 +2049,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (btnLoader) btnLoader.style.display = 'inline';
         if (submitBtn) submitBtn.disabled = true;
 
+        const editCompSel = document.getElementById('editGroupCompetitionType');
+        const editCompOpt = editCompSel?.options[editCompSel.selectedIndex];
+        const editCtIdRaw = editCompOpt?.dataset?.ctid ? parseInt(editCompOpt.dataset.ctid, 10) : null;
+        const editIsOtherEvent = event.trim().toLowerCase() === 'other' || (!editCtIdRaw && competitionType.toLowerCase() === 'other');
+
         try {
             const res = await authFetch(`${API_BASE}/api/OdApply/${odId}/EditGroupOd`, {
                 method: 'PUT',
@@ -1947,6 +2061,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                 body: JSON.stringify({
                     fromDate, toDate, numberOfDays: days,
                     event, collegeIndustry: college, competitionType,
+                    competitionTypeId: editIsOtherEvent ? null : (Number.isFinite(editCtIdRaw) ? editCtIdRaw : null),
+                    isOtherEvent: editIsOtherEvent,
                     reason, groupName: isGroup ? groupName : 'Solo OD',
                     registerNumbers: finalMembers.join(',')
                 })

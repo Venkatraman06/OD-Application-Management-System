@@ -379,7 +379,7 @@ namespace OnlineOD.Services
 
             var approveToken = GenerateToken(odId, "Approved");
             var rejectToken = GenerateToken(odId, "Rejected");
-            var staffIdParam = role == "faculty" ? $"&staffId={staffId}" : "";
+            var staffIdParam = (role == "faculty" || role == "eventcoordinator") ? $"&staffId={staffId}" : "";
             var approveUrl = $"{baseUrl.TrimEnd('/')}/api/EmailApprove?odId={odId}&action=Approved&role={role}{staffIdParam}&token={approveToken}";
             var rejectUrl = $"{baseUrl.TrimEnd('/')}/api/EmailApprove?odId={odId}&action=Rejected&role={role}{staffIdParam}&token={rejectToken}";
             var portalUrl = portalBaseUrl.TrimEnd('/');
@@ -411,26 +411,57 @@ namespace OnlineOD.Services
             </p>";
         }
 
+        private string PortalButtonOnly()
+        {
+            var portalBaseUrl = Environment.GetEnvironmentVariable("EmailSettings__PortalBaseUrl")
+                             ?? _config["EmailSettings:PortalBaseUrl"]
+                             ?? "https://od-application-management-system.vercel.app";
+            var portalUrl = portalBaseUrl.TrimEnd('/');
+
+            return $@"
+            <div style='text-align:center;margin:24px 0'>
+                <a href='{portalUrl}'
+                   style='display:inline-block;padding:12px 28px;background:#6366f1;color:white;
+                          border-radius:8px;text-decoration:none;font-weight:700;font-size:15px;
+                          margin-bottom:8px;letter-spacing:0.5px'>
+                    🔗 Visit Portal
+                </a>
+            </div>
+            <p style='color:#9ca3af;font-size:12px;text-align:center'>
+                Click <b>Visit Portal</b> to log in and review this OD application.
+            </p>";
+        }
+
         // ── OD details table rows ─────────────────────────────────────────────
         private string OdRows(string studentName, string registerNumber,
                               string department, string eventName,
                               string fromDate, string toDate,
                               bool isGroup = false, string groupName = "",
                               string registerNumbers = "", string collegeIndustry = "",
-                              string startTime = "", string endTime = "")
+                              string startTime = "", string endTime = "",
+                              string competitionType = "", string yearSection = "",
+                              string extraRows = "")
         {
             var membersFormatted = string.IsNullOrWhiteSpace(registerNumbers)
                 ? ""
                 : string.Join(", ", registerNumbers.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 
             var groupRows = isGroup
-                ? (string.IsNullOrEmpty(groupName) ? "" : $"<tr><td style='padding:6px 0;color:#6b7280;width:140px'>Group Name</td><td style='color:#111827'>{groupName}</td></tr>")
-                  + (string.IsNullOrEmpty(membersFormatted) ? "" : $"<tr><td style='padding:6px 0;color:#6b7280;width:140px;vertical-align:top'>Members</td><td style='color:#111827'>{membersFormatted}</td></tr>")
+                ? (string.IsNullOrEmpty(groupName) ? "" : $"<tr><td style='padding:6px 0;color:#6b7280;width:160px'>Group Name</td><td style='color:#111827'>{groupName}</td></tr>")
+                  + (string.IsNullOrEmpty(membersFormatted) ? "" : $"<tr><td style='padding:6px 0;color:#6b7280;width:160px;vertical-align:top'>Members</td><td style='color:#111827'>{membersFormatted}</td></tr>")
                 : "";
+
+            var yearSectionRow = string.IsNullOrWhiteSpace(yearSection)
+                ? ""
+                : $"<tr><td style='padding:6px 0;color:#6b7280;width:160px'>Year &amp; Section</td><td style='color:#111827'>{System.Net.WebUtility.HtmlEncode(yearSection)}</td></tr>";
+
+            var competitionTypeRow = string.IsNullOrWhiteSpace(competitionType)
+                ? ""
+                : $"<tr><td style='padding:6px 0;color:#6b7280;width:160px'>Competition Type</td><td style='color:#111827'><b>{System.Net.WebUtility.HtmlEncode(competitionType)}</b></td></tr>";
 
             var collegeRow = string.IsNullOrEmpty(collegeIndustry)
                 ? ""
-                : $"<tr><td style='padding:6px 0;color:#6b7280;width:140px'>College / Industry</td><td style='color:#111827'>{collegeIndustry}</td></tr>";
+                : $"<tr><td style='padding:6px 0;color:#6b7280;width:160px'>College / Industry</td><td style='color:#111827'>{collegeIndustry}</td></tr>";
 
             var startTimeRow = string.IsNullOrWhiteSpace(startTime)
                 ? ""
@@ -442,16 +473,19 @@ namespace OnlineOD.Services
 
             return $@"
             <table style='width:100%;border-collapse:collapse;font-size:14px'>
-                <tr><td style='padding:6px 0;color:#6b7280;width:140px'>Student Name</td><td style='color:#111827'><b>{studentName}</b></td></tr>
+                <tr><td style='padding:6px 0;color:#6b7280;width:160px'>Student Name</td><td style='color:#111827'><b>{studentName}</b></td></tr>
                 <tr><td style='padding:6px 0;color:#6b7280'>Register Number</td><td style='color:#111827'>{registerNumber}</td></tr>
                 <tr><td style='padding:6px 0;color:#6b7280'>Department</td><td style='color:#111827'>{department}</td></tr>
+                {yearSectionRow}
                 {collegeRow}
+                {competitionTypeRow}
                 <tr><td style='padding:6px 0;color:#6b7280'>Event</td><td style='color:#111827'>{eventName}</td></tr>
                 <tr><td style='padding:6px 0;color:#6b7280'>From Date</td><td style='color:#111827'>{fromDate}</td></tr>
                 <tr><td style='padding:6px 0;color:#6b7280'>To Date</td><td style='color:#111827'>{toDate}</td></tr>
                 {startTimeRow}
                 {endTimeRow}
                 {groupRows}
+                {extraRows}
             </table>";
         }
 
@@ -486,7 +520,7 @@ namespace OnlineOD.Services
             </div>";
         }
 
-        // ── 1. Faculty notification (individual or group OD) ─────────────────
+        // ── 1. Faculty / Event Coordinator notification (individual or group OD) ──
         public async Task SendOdSubmissionEmailAsync(
             string toEmail, string staffName,
             string studentName, string registerNumber,
@@ -499,19 +533,78 @@ namespace OnlineOD.Services
             string registerNumbers = "",
             string collegeIndustry = "",
             string startTime = "",
-            string endTime = "")
+            string endTime = "",
+            string competitionType = "",
+            string yearSection = "",
+            bool isEventCoordinator = false)
         {
             var subjectTag = isGroup ? "[Group OD]" : "";
-            var intro = isGroup
-                ? "A <b>Group OD</b> request has been submitted and requires your approval."
-                : "A student has submitted a new OD request that requires your approval.";
+            var safeCompType = System.Net.WebUtility.HtmlEncode(competitionType);
+            string intro;
+            string actionRole;
+            string subject;
 
-            var rows = OdRows(studentName, registerNumber, department, eventName, fromDate, toDate, isGroup, groupName, registerNumbers, collegeIndustry, startTime, endTime);
-            var buttons = ActionButtons(odId, "faculty", staffId);
+            if (isEventCoordinator)
+            {
+                intro = isGroup
+                    ? $"A <b>Group OD</b> request for <b>{safeCompType}</b> has been submitted and requires your <b>Event Coordinator acknowledgement</b>."
+                    : $"A student has submitted a competition OD request for <b>{safeCompType}</b> that requires your <b>Event Coordinator acknowledgement</b>.";
+                actionRole = "eventcoordinator";
+                subject = $"New {subjectTag} Competition OD Acknowledgement Required — {studentName} ({registerNumber})";
+            }
+            else
+            {
+                intro = isGroup
+                    ? "A <b>Group OD</b> request has been submitted and requires your approval."
+                    : "A student has submitted a new OD request that requires your approval.";
+                actionRole = "faculty";
+                subject = $"New {subjectTag} OD Request — {studentName} ({registerNumber})";
+            }
+
+            var rows = OdRows(studentName, registerNumber, department, eventName, fromDate, toDate, isGroup, groupName, registerNumbers, collegeIndustry, startTime, endTime, competitionType, yearSection);
+            var buttons = ActionButtons(odId, actionRole, staffId);
             var body = Wrap(staffName, intro, rows, buttons, isGroup);
 
+            await SendAsync(toEmail, staffName, subject, body);
+        }
+
+        // ── 1B. Event Coordinator Acknowledgement notification to Class Staff ──
+        public async Task SendEventCoordinatorAckEmailAsync(
+            string toEmail, string staffName,
+            string studentName, string registerNumber,
+            string department, string yearSection,
+            string competitionType, string eventName,
+            string fromDate, string toDate,
+            int odId,
+            string eventCoordinatorName,
+            string ackStatus,
+            string ackDateTime,
+            string remarks = "",
+            bool isGroup = false,
+            string groupName = "",
+            string registerNumbers = "",
+            string collegeIndustry = "",
+            string startTime = "",
+            string endTime = "")
+        {
+            var safeStatus = string.Equals(ackStatus, "Rejected", StringComparison.OrdinalIgnoreCase) ? "Rejected" : "Approved";
+            var statusColor = safeStatus == "Approved" ? "#10b981" : "#ef4444";
+            var safeCoord = System.Net.WebUtility.HtmlEncode(eventCoordinatorName);
+            var safeTime = System.Net.WebUtility.HtmlEncode(ackDateTime);
+            var safeRemarks = System.Net.WebUtility.HtmlEncode(remarks);
+
+            var extraRows =
+                $"<tr><td style='padding:6px 0;color:#6b7280;width:160px'>Event Coordinator</td><td style='color:#111827'><b>{safeCoord}</b></td></tr>" +
+                $"<tr><td style='padding:6px 0;color:#6b7280'>Acknowledgement Status</td><td><span style='display:inline-block;padding:2px 10px;border-radius:12px;background:{statusColor};color:#ffffff;font-weight:700;font-size:12px'>{safeStatus}</span></td></tr>" +
+                (string.IsNullOrWhiteSpace(safeTime) ? "" : $"<tr><td style='padding:6px 0;color:#6b7280'>Acknowledged On</td><td style='color:#111827'>{safeTime}</td></tr>") +
+                (string.IsNullOrWhiteSpace(safeRemarks) ? "" : $"<tr><td style='padding:6px 0;color:#6b7280;vertical-align:top'>Remarks</td><td style='color:#111827'>{safeRemarks}</td></tr>");
+
+            var intro = $"<b>Event Coordinator has acknowledged the OD application.</b> Result: <b style='color:{statusColor}'>{safeStatus}</b>. Please review and proceed with your Class Staff decision.";
+            var rows = OdRows(studentName, registerNumber, department, eventName, fromDate, toDate, isGroup, groupName, registerNumbers, collegeIndustry, startTime, endTime, competitionType, yearSection, extraRows);
+            var body = Wrap(staffName, intro, rows, PortalButtonOnly(), isGroup, "Event Coordinator Acknowledgement");
+
             await SendAsync(toEmail, staffName,
-                $"New {subjectTag} OD Request — {studentName} ({registerNumber})", body);
+                $"Event Coordinator Acknowledgement ({safeStatus}) — {studentName} ({registerNumber})", body);
         }
 
         // ── 2. HOD notification (after faculty approves) ─────────────────────
@@ -526,14 +619,36 @@ namespace OnlineOD.Services
             string registerNumbers = "",
             string collegeIndustry = "",
             string startTime = "",
-            string endTime = "")
+            string endTime = "",
+            string competitionType = "",
+            string yearSection = "",
+            string? eventCoordinatorStatus = null,
+            string? eventCoordinatorName = null,
+            bool staffOverrideUsed = false,
+            string? staffOverrideByName = null,
+            string? staffOverrideReason = null)
         {
             var subjectTag = isGroup ? "[Group OD] " : "";
             var intro = isGroup
                 ? "A <b>Group OD</b> request has been <b style='color:#10b981'>approved by Faculty</b> and is waiting for your final approval."
                 : "A student OD request has been <b style='color:#10b981'>approved by Faculty</b> and is waiting for your final approval.";
 
-            var rows = OdRows(studentName, registerNumber, department, eventName, fromDate, toDate, isGroup, groupName, registerNumbers, collegeIndustry, startTime, endTime);
+            var extraRows = "";
+            if (!string.IsNullOrWhiteSpace(eventCoordinatorStatus))
+            {
+                var safeEcStatus = System.Net.WebUtility.HtmlEncode(eventCoordinatorStatus);
+                var safeEcName = System.Net.WebUtility.HtmlEncode(eventCoordinatorName ?? "");
+                extraRows += $"<tr><td style='padding:6px 0;color:#6b7280;width:160px'>Event Coordinator Ack</td><td style='color:#111827'><b>{safeEcStatus}</b>{(string.IsNullOrWhiteSpace(safeEcName) ? "" : $" ({safeEcName})")}</td></tr>";
+
+                if (staffOverrideUsed)
+                {
+                    var safeBy = System.Net.WebUtility.HtmlEncode(staffOverrideByName ?? "Class Staff");
+                    var safeReason = System.Net.WebUtility.HtmlEncode(staffOverrideReason ?? "Explicitly forwarded by Class Staff");
+                    extraRows += $"<tr><td style='padding:6px 0;color:#6b7280;vertical-align:top'>Staff Override</td><td style='color:#b45309'><b>Yes</b> — {safeBy} ({safeReason})</td></tr>";
+                }
+            }
+
+            var rows = OdRows(studentName, registerNumber, department, eventName, fromDate, toDate, isGroup, groupName, registerNumbers, collegeIndustry, startTime, endTime, competitionType, yearSection, extraRows);
             var buttons = ActionButtons(odId, "hod");
             var body = Wrap(hodName, intro, rows, buttons, isGroup);
 

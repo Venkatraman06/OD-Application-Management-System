@@ -71,6 +71,18 @@ namespace OnlineOD.Data
                 .WithMany()
                 .HasForeignKey(s => s.CompetitionTypeId)
                 .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<OdApply>()
+                .HasOne(o => o.CompetitionTypeNavigation)
+                .WithMany()
+                .HasForeignKey(o => o.CompetitionTypeId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<OdApply>()
+                .HasIndex(o => o.CompetitionTypeId);
+
+            modelBuilder.Entity<OdApply>()
+                .HasIndex(o => o.EventCoordinatorStatus);
         }
     }
 }

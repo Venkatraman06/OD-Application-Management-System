@@ -567,6 +567,9 @@ document.addEventListener('DOMContentLoaded', () => {
             localStorage.setItem('userSection', facultyResult.data.section || '');
             localStorage.setItem('userYear', facultyResult.data.year || '');
             localStorage.setItem('userCategory', facultyResult.data.category || 'UG');
+            localStorage.setItem('staffRole', facultyResult.data.staffRole || '');
+            localStorage.setItem('staffCompetitionTypeId', facultyResult.data.competitionTypeId ? String(facultyResult.data.competitionTypeId) : '');
+            localStorage.setItem('staffCompetitionTypeName', facultyResult.data.competitionTypeName || '');
             showToast('success', 'Faculty login successful!');
             setTimeout(() => window.location.href = 'teacher.html', 300);
             return;

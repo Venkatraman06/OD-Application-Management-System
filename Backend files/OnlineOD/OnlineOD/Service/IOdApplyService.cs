@@ -3,6 +3,23 @@ using OnlineOD.Models;
 
 namespace OnlineOD.Service
 {
+    public class StaffApprovalResult
+    {
+        public OdApply? Od { get; set; }
+        public bool RequiresOverride { get; set; }
+        public string? EventCoordinatorStatus { get; set; }
+        public string? Message { get; set; }
+        public bool ShouldEmailHod { get; set; }
+    }
+
+    public class EventCoordinatorAckResult
+    {
+        public bool Success { get; set; }
+        public int StatusCode { get; set; } = 200;
+        public string? Error { get; set; }
+        public OdApply? Od { get; set; }
+    }
+
     public interface IOdApplyService
     {
         Task<List<OdApply>> GetAllOdApplyAsync();
@@ -30,6 +47,9 @@ namespace OnlineOD.Service
         // OWN section, and the overall FacultyStatus only becomes "Approved"
         // once every section involved has made its decision.
         Task<OdApply?> ApproveByStaffAsync(int odId, string status, int staffId);
+        Task<StaffApprovalResult> ApproveByStaffWithOverrideAsync(int odId, string status, int staffId, bool overrideAck = false, string? overrideReason = null);
+        Task<List<OdApply>> GetForEventCoordinatorAsync(int staffId);
+        Task<EventCoordinatorAckResult> AcknowledgeByEventCoordinatorAsync(int odId, int coordinatorStaffId, string status, string? remarks = null);
 
         Task<OdApply?> UpdateHodStatusAsync(int odId, string status);
         Task UpdateCertificateAsync(OdApply od);

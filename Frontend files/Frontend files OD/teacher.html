@@ -168,7 +168,7 @@
                         </div>
                         <div class="teacher-info">
                             <h1 class="teacher-name" id="teacherName">-</h1>
-                            <p class="teacher-role">Faculty / Class Advisor</p>
+                            <p class="teacher-role" id="teacherRoleText">Faculty / Class Advisor</p>
                         </div>
                     </div>
                     <div class="header-stats">
@@ -199,7 +199,7 @@
                         <span class="td-label">Department:</span>
                         <span class="td-value" id="teacherDept">-</span>
                     </div>
-                    <div class="teacher-detail">
+                    <div class="teacher-detail" id="teacherSectionDetail">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <rect x="3" y="3" width="18" height="18" rx="2"/>
                             <path d="M9 3v18M15 3v18M3 9h18M3 15h18"/>
@@ -207,7 +207,7 @@
                         <span class="td-label">Section:</span>
                         <span class="td-value" id="teacherSection">-</span>
                     </div>
-                    <div class="teacher-detail">
+                    <div class="teacher-detail" id="teacherYearDetail">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
                             <line x1="16" y1="2" x2="16" y2="6"/>
@@ -216,6 +216,13 @@
                         </svg>
                         <span class="td-label">Year:</span>
                         <span class="td-value" id="teacherYear">-</span>
+                    </div>
+                    <div class="teacher-detail" id="teacherCompTypeDetail" style="display:none">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+                        </svg>
+                        <span class="td-label">Competition Type:</span>
+                        <span class="td-value" id="teacherCompType">-</span>
                     </div>
                     <div class="teacher-detail">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -636,6 +643,10 @@
             <h3 id="modalTitle">Confirm Action</h3>
             <p id="modalMessage">Are you sure you want to proceed?</p>
             <div class="modal-details" id="modalDetails"></div>
+            <div id="modalRemarksWrap" class="modal-remarks-wrap" style="display:none">
+                <label for="modalRemarksInput" id="modalRemarksLabel">Remarks (Optional)</label>
+                <textarea id="modalRemarksInput" rows="2" maxlength="500" placeholder="Enter optional remarks..."></textarea>
+            </div>
             <div class="modal-actions">
                 <button type="button" class="modal-btn cancel" id="modalCancel">Cancel</button>
                 <button type="button" class="modal-btn confirm" id="modalConfirm">Confirm</button>
@@ -748,6 +759,14 @@
                 <div class="od-detail-row">
                     <span class="od-detail-label">Reason</span>
                     <p class="od-detail-value" id="odDetailReason">-</p>
+                </div>
+                <div class="od-detail-row" id="odDetailEventCoordRow" style="display:none">
+                    <span class="od-detail-label">Event Coordinator Ack</span>
+                    <div class="od-detail-value" id="odDetailEventCoordValue">-</div>
+                </div>
+                <div class="od-detail-row" id="odDetailOverrideRow" style="display:none">
+                    <span class="od-detail-label">Staff Override</span>
+                    <div class="od-detail-value" id="odDetailOverrideValue">-</div>
                 </div>
                 <div class="od-detail-row">
                     <span class="od-detail-label">Faculty Status</span>

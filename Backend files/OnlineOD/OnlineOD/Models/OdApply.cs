@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
 
 namespace OnlineOD.Models
 {
@@ -28,11 +29,45 @@ namespace OnlineOD.Models
 
         // Which competition the student is participating in (e.g. Hackathon, Cultural, Sports)
         public string? CompetitionType { get; set; }
+        public int? CompetitionTypeId { get; set; }
+
+        [ForeignKey(nameof(CompetitionTypeId))]
+        public CompetitionType? CompetitionTypeNavigation { get; set; }
+
         public string? Reason { get; set; }
         public string? CollegeIndustry { get; set; }
         public DateTime AppliedDate { get; set; } = DateTime.Now;
         public string FacultyStatus { get; set; } = "Pending";
         public string HodStatus { get; set; } = "Pending";
+
+        // Event Coordinator Acknowledgement & Class Staff Override Tracking
+        public bool RequiresEventCoordinatorAck { get; set; } = false;
+
+        [MaxLength(30)]
+        public string? EventCoordinatorStatus { get; set; } // null for normal ODs; "Pending" | "Approved" | "Rejected" | "Not Assigned"
+
+        public int? EventCoordinatorId { get; set; }
+
+        [MaxLength(150)]
+        public string? EventCoordinatorName { get; set; }
+
+        public DateTime? EventCoordinatorActionDate { get; set; }
+
+        [MaxLength(500)]
+        public string? EventCoordinatorRemarks { get; set; }
+
+        public bool StaffOverrideUsed { get; set; } = false;
+        public int? StaffOverrideById { get; set; }
+
+        [MaxLength(150)]
+        public string? StaffOverrideByName { get; set; }
+
+        public DateTime? StaffOverrideDate { get; set; }
+
+        [MaxLength(500)]
+        public string? StaffOverrideReason { get; set; }
+
+        public bool HodEmailSent { get; set; } = false;
 
         // Feature 1 — Group OD
         public bool IsGroupOd { get; set; } = false;

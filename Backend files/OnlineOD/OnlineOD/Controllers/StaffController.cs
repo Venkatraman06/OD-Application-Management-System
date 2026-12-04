@@ -258,14 +258,18 @@ namespace OnlineOD.Controllers
             var dept = department.Trim().ToLower();
             var sec = (section ?? "").Trim().ToLower();
 
-            var match = allStaff.FirstOrDefault(s =>
+            var eligibleClassStaff = allStaff
+                .Where(s => s.IsActive && s.StaffRole != "Event Coordinator")
+                .ToList();
+
+            var match = eligibleClassStaff.FirstOrDefault(s =>
                 (s.Department ?? "").Trim().ToLower() == dept &&
                 (string.IsNullOrEmpty(sec)
                     ? string.IsNullOrEmpty(s.Section)
                     : NormalizeSection(s.Section) == NormalizeSection(sec)));
 
-            // Fall back to any staff in the department if no exact section match
-            match ??= allStaff.FirstOrDefault(s => (s.Department ?? "").Trim().ToLower() == dept);
+            // Fall back to any class staff in the department if no exact section match
+            match ??= eligibleClassStaff.FirstOrDefault(s => (s.Department ?? "").Trim().ToLower() == dept);
 
             if (match == null) return NotFound();
 
@@ -344,6 +348,9 @@ namespace OnlineOD.Controllers
                 section = staff.Section,
                 year = staff.Year,
                 category = staff.Category ?? "UG",
+                staffRole = staff.StaffRole,
+                competitionTypeId = staff.CompetitionTypeId,
+                competitionTypeName = staff.CompetitionType?.Name,
                 token = token
             });
         }
@@ -357,13 +364,14 @@ namespace OnlineOD.Controllers
         [HttpGet("PendingODs/{department}")]
         public async Task<IActionResult> GetPendingODs(string department, [FromQuery] string? section = null)
         {
+            Staff? authStaff = null;
             if (User.IsInRole("Staff"))
             {
                 var staffIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
                 if (string.IsNullOrEmpty(staffIdClaim) || !int.TryParse(staffIdClaim, out var authStaffId) || authStaffId <= 0)
                     return Unauthorized(new { message = "Invalid or missing staff authentication token." });
 
-                var authStaff = await _staffService.GetStaffByIdAsync(authStaffId);
+                authStaff = await _staffService.GetStaffByIdAsync(authStaffId);
                 if (authStaff == null || !authStaff.IsActive)
                     return StatusCode(403, new { message = "Your staff account has been deactivated." });
 
@@ -372,16 +380,134 @@ namespace OnlineOD.Controllers
                 section = authStaff.Section;
             }
 
-            var ods = await _odService.GetByDepartmentAsync(department, section);
+            var ods = (authStaff != null && authStaff.StaffRole == "Event Coordinator")
+                ? await _odService.GetForEventCoordinatorAsync(authStaff.StaffId)
+                : await _odService.GetByDepartmentAsync(department, section);
             var withCerts = await _odService.AttachCertificatesAsync(ods);
             return Ok(withCerts);
+        }
+
+        public class EventCoordinatorAckRequest
+        {
+            public string Status { get; set; } = string.Empty;
+            public string? Remarks { get; set; }
+        }
+
+        [Authorize(Roles = "Staff")]
+        [HttpPut("EventCoordinatorAck/{odId}")]
+        public async Task<IActionResult> EventCoordinatorAck(int odId, [FromBody] EventCoordinatorAckRequest? req)
+        {
+            var staffIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (string.IsNullOrEmpty(staffIdClaim) || !int.TryParse(staffIdClaim, out var authStaffId) || authStaffId <= 0)
+                return Unauthorized(new { message = "Invalid or missing staff authentication token." });
+
+            var authStaff = await _staffService.GetStaffByIdAsync(authStaffId);
+            if (authStaff == null || !authStaff.IsActive)
+                return StatusCode(403, new { message = "Your staff account has been deactivated." });
+
+            if (authStaff.StaffRole != "Event Coordinator")
+                return StatusCode(403, new { message = "Only an Event Coordinator can acknowledge competition OD applications." });
+
+            var ackResult = await _odService.AcknowledgeByEventCoordinatorAsync(odId, authStaffId, req?.Status ?? "", req?.Remarks);
+            if (!ackResult.Success || ackResult.Od == null)
+                return StatusCode(ackResult.StatusCode, new { message = ackResult.Error ?? "Failed to acknowledge OD application." });
+
+            var od = ackResult.Od;
+            string emailStatus = "not_applicable";
+            string? emailDetail = null;
+
+            try
+            {
+                var involvedSections = await _odService.GetInvolvedSectionsAsync(od);
+                if (involvedSections.Count == 0 && !string.IsNullOrWhiteSpace(od.Section))
+                    involvedSections.Add(od.Section.Trim());
+
+                var targetDept = (od.department ?? "").Trim().ToLower();
+                var normalizedInvolved = involvedSections.Select(NormalizeSection).Where(s => !string.IsNullOrEmpty(s)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                var allStaff = await _staffService.GetAllStaffAsync();
+                var matchingClassStaff = allStaff.Where(s =>
+                    s.IsActive &&
+                    s.StaffRole != "Event Coordinator" &&
+                    s.Department != null &&
+                    s.Department.Trim().ToLower() == targetDept &&
+                    !string.IsNullOrEmpty(s.Email) &&
+                    (normalizedInvolved.Count == 0 || (s.Section != null && normalizedInvolved.Contains(NormalizeSection(s.Section))))
+                ).ToList();
+
+                if (matchingClassStaff.Count == 0)
+                {
+                    emailStatus = "failed";
+                    emailDetail = $"No active Class Staff found for department '{od.department}' and section(s) '{string.Join(", ", involvedSections)}' with an email address.";
+                }
+                else
+                {
+                    var dto = (await _odService.AttachCertificatesAsync(new List<OdApply> { od })).FirstOrDefault();
+                    var yearSec = dto?.Year.HasValue == true && !string.IsNullOrWhiteSpace(od.Section)
+                        ? $"Year {dto.Year} - Section {od.Section}"
+                        : (!string.IsNullOrWhiteSpace(od.Section) ? $"Section {od.Section}" : "");
+                    var ackTime = od.EventCoordinatorActionDate?.ToString("dd MMM yyyy hh:mm tt") ?? DateTime.Now.ToString("dd MMM yyyy hh:mm tt");
+
+                    foreach (var classStaff in matchingClassStaff)
+                    {
+                        _emailQueue.Enqueue(new EmailJob
+                        {
+                            Type = "EventCoordinatorAck",
+                            ToEmail = classStaff.Email,
+                            StaffName = classStaff.Name,
+                            StudentName = od.StudentName ?? "",
+                            RegisterNumber = od.registerNumber ?? "",
+                            Department = od.department ?? "",
+                            YearSection = yearSec,
+                            CompetitionType = od.CompetitionType ?? "",
+                            EventName = od.Event ?? "",
+                            FromDate = od.FromDate ?? "",
+                            ToDate = od.ToDate ?? "",
+                            OdId = od.OdId,
+                            IsGroup = od.IsGroupOd,
+                            GroupName = od.GroupName ?? "",
+                            RegisterNumbers = od.RegisterNumbers ?? "",
+                            CollegeIndustry = od.CollegeIndustry ?? "",
+                            StartTime = od.StartTime,
+                            EndTime = od.EndTime,
+                            EventCoordinatorName = od.EventCoordinatorName ?? authStaff.Name,
+                            EventCoordinatorStatus = od.EventCoordinatorStatus ?? "",
+                            EventCoordinatorActionDate = ackTime,
+                            EventCoordinatorRemarks = od.EventCoordinatorRemarks ?? ""
+                        });
+                    }
+                    emailStatus = "queued";
+                }
+            }
+            catch (Exception ex)
+            {
+                emailStatus = "failed";
+                emailDetail = ex.Message;
+            }
+
+            return Ok(new
+            {
+                od.OdId,
+                od.EventCoordinatorStatus,
+                od.EventCoordinatorId,
+                od.EventCoordinatorName,
+                od.EventCoordinatorActionDate,
+                od.EventCoordinatorRemarks,
+                emailStatus,
+                emailDetail
+            });
         }
 
         // Approve/Reject by faculty — then email HOD with clickable buttons.
         // Authenticated Staff ID extracted from JWT ClaimTypes.NameIdentifier.
         [Authorize(Roles = "Staff")]
         [HttpPut("Approve/{odId}")]
-        public async Task<IActionResult> Approve(int odId, [FromQuery] string status, [FromQuery] int? staffId = null)
+        public async Task<IActionResult> Approve(
+            int odId,
+            [FromQuery] string status,
+            [FromQuery] int? staffId = null,
+            [FromQuery] bool overrideAck = false,
+            [FromQuery] string? overrideReason = null)
         {
             if (string.IsNullOrEmpty(status))
                 return BadRequest("Status is required");
@@ -400,6 +526,9 @@ namespace OnlineOD.Controllers
             if (authStaff == null || !authStaff.IsActive)
                 return StatusCode(403, new { message = "Your staff account has been deactivated." });
 
+            if (authStaff.StaffRole == "Event Coordinator")
+                return StatusCode(403, new { message = "Event Coordinators cannot approve or reject Class Staff OD decisions. Use Event Coordinator acknowledgement instead." });
+
             // Block approve/reject once the OD is already ongoing (today falls
             // within its From/To range) — the decision window is meant to
             // close once the OD has actually started, not just once it ends.
@@ -408,10 +537,14 @@ namespace OnlineOD.Controllers
             if (IsOdOngoing(existing.FromDate, existing.ToDate))
                 return BadRequest("This OD is already ongoing and can no longer be approved or rejected.");
 
-            OdApply? od;
+            StaffApprovalResult approvalResult;
             try
             {
-                od = await _odService.ApproveByStaffAsync(odId, status, authStaffId);
+                approvalResult = await _odService.ApproveByStaffWithOverrideAsync(odId, status, authStaffId, overrideAck, overrideReason);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                return StatusCode(403, new { message = ex.Message });
             }
             catch (InvalidOperationException ex)
             {
@@ -419,7 +552,19 @@ namespace OnlineOD.Controllers
                 // section on this OD — nothing for them to decide.
                 return BadRequest(ex.Message);
             }
-            if (od == null) return NotFound("OD request not found");
+            if (approvalResult.Od == null) return NotFound("OD request not found");
+
+            if (approvalResult.RequiresOverride)
+            {
+                return Conflict(new
+                {
+                    requiresOverride = true,
+                    eventCoordinatorStatus = approvalResult.EventCoordinatorStatus,
+                    message = approvalResult.Message
+                });
+            }
+
+            var od = approvalResult.Od;
 
             // Tracks whether the HOD notification email actually went out, and
             // why not if it didn't — this used to be swallowed silently, so
@@ -428,10 +573,10 @@ namespace OnlineOD.Controllers
             string emailDetail = null;
 
             // Only notify HOD once the OD's OVERALL FacultyStatus has actually
-            // become "Approved" — for a multi-section group OD, that only
+            // become "Approved" (and not already emailed) — for a multi-section group OD, that only
             // happens after EVERY involved section has made its own decision,
             // not just this one staff's own section.
-            if (od.FacultyStatus == "Approved")
+            if (approvalResult.ShouldEmailHod)
             {
                 try
                 {
@@ -455,6 +600,11 @@ namespace OnlineOD.Controllers
                     }
                     else
                     {
+                        var dto = (await _odService.AttachCertificatesAsync(new List<OdApply> { od })).FirstOrDefault();
+                        var yearSec = dto?.Year.HasValue == true && !string.IsNullOrWhiteSpace(od.Section)
+                            ? $"Year {dto.Year} - Section {od.Section}"
+                            : (!string.IsNullOrWhiteSpace(od.Section) ? $"Section {od.Section}" : "");
+
                         _emailQueue.Enqueue(new EmailJob
                         {
                             Type = "Approval",
@@ -464,6 +614,8 @@ namespace OnlineOD.Controllers
                             RegisterNumber = od.registerNumber ?? "",
                             EventName = od.Event ?? "",
                             Department = od.department ?? "",
+                            YearSection = yearSec,
+                            CompetitionType = od.CompetitionType ?? "",
                             FromDate = od.FromDate ?? "",
                             ToDate = od.ToDate ?? "",
                             OdId = od.OdId,
@@ -472,7 +624,12 @@ namespace OnlineOD.Controllers
                             RegisterNumbers = od.RegisterNumbers ?? "",
                             CollegeIndustry = od.CollegeIndustry ?? "",
                             StartTime = od.StartTime,
-                            EndTime = od.EndTime
+                            EndTime = od.EndTime,
+                            EventCoordinatorStatus = od.RequiresEventCoordinatorAck ? od.EventCoordinatorStatus : null,
+                            EventCoordinatorName = od.EventCoordinatorName,
+                            StaffOverrideUsed = od.StaffOverrideUsed,
+                            StaffOverrideByName = od.StaffOverrideByName,
+                            StaffOverrideReason = od.StaffOverrideReason
                         });
                         emailStatus = "queued";
                     }
@@ -495,6 +652,9 @@ namespace OnlineOD.Controllers
                 od.OdId,
                 od.FacultyStatus,
                 od.HodStatus,
+                od.StaffOverrideUsed,
+                od.StaffOverrideByName,
+                od.StaffOverrideReason,
                 emailStatus,
                 emailDetail
             });
