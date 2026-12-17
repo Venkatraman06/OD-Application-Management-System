@@ -83,6 +83,27 @@ namespace OnlineOD.Data
 
             modelBuilder.Entity<OdApply>()
                 .HasIndex(o => o.EventCoordinatorStatus);
+
+            modelBuilder.Entity<OdApply>()
+                .HasIndex(o => o.StudentId);
+
+            modelBuilder.Entity<OdApply>()
+                .HasIndex(o => o.AppliedDate);
+
+            modelBuilder.Entity<OdApply>()
+                .HasIndex(o => o.EventCoordinatorId);
+
+            modelBuilder.Entity<OdCertificate>()
+                .HasIndex(c => c.OdId);
+
+            modelBuilder.Entity<Student>()
+                .HasIndex(s => s.Year);
+
+            modelBuilder.Entity<WorkingDayOverride>()
+                .HasIndex(w => w.CreatedById);
+
+            modelBuilder.Entity<WorkingDayOverride>()
+                .HasIndex(w => w.Year);
         }
     }
 }

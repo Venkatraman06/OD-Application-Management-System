@@ -18,7 +18,7 @@ namespace OnlineOD.Models
 
         public int? Year { get; set; }
 
-        // Staff responsibility type ("Class Coordinator" or "Event Coordinator").
+        // Staff responsibility type ("Class Coordinator", "Event Coordinator", or "Class & Event Coordinator").
         // Separate from authentication role ("Staff").
         [MaxLength(50)]
         public string? StaffRole { get; set; }
@@ -27,6 +27,17 @@ namespace OnlineOD.Models
 
         [ForeignKey(nameof(CompetitionTypeId))]
         public CompetitionType? CompetitionType { get; set; }
+
+        [NotMapped]
+        public bool HasEventCoordinatorRole =>
+            string.Equals(StaffRole?.Trim(), "Event Coordinator", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(StaffRole?.Trim(), "Class & Event Coordinator", StringComparison.OrdinalIgnoreCase);
+
+        [NotMapped]
+        public bool HasClassCoordinatorRole =>
+            string.IsNullOrWhiteSpace(StaffRole)
+            || string.Equals(StaffRole.Trim(), "Class Coordinator", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(StaffRole.Trim(), "Class & Event Coordinator", StringComparison.OrdinalIgnoreCase);
 
         public string Password { get; set; }
 

@@ -32,6 +32,37 @@ namespace OnlineOD.Controllers
         [HttpGet]
         public async Task<IActionResult> GetAllStudents()
         {
+            if (User.IsInRole("Staff"))
+            {
+                var staffIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                if (string.IsNullOrEmpty(staffIdClaim) || !int.TryParse(staffIdClaim, out var authStaffId) || authStaffId <= 0)
+                    return Unauthorized(new { message = "Invalid or missing staff authentication token." });
+
+                var authStaff = await _staffService.GetStaffAuthInfoAsync(authStaffId);
+                if (authStaff == null || !authStaff.IsActive)
+                    return StatusCode(403, new { message = "Your staff account has been deactivated." });
+
+                if (!authStaff.HasClassCoordinatorRole)
+                    return StatusCode(403, new { message = "Event Coordinators do not have access to Class Coordinator student rosters." });
+
+                var scopedStudents = await _studentService.GetStudentsBySectionAsync(
+                    authStaff.Department ?? "",
+                    authStaff.Section,
+                    authStaff.Year);
+
+                return Ok(scopedStudents.Select(s => new
+                {
+                    studentId = s.StudentId,
+                    name = s.Name,
+                    registerNumber = s.RegisterNumber,
+                    department = s.Department,
+                    section = s.Section,
+                    year = s.Year,
+                    category = s.Category ?? "UG",
+                    isActive = s.IsActive
+                }));
+            }
+
             var students = await _studentService.GetAllStudentsAsync();
 
             if (User.IsInRole("Admin"))
@@ -271,7 +302,7 @@ namespace OnlineOD.Controllers
         // GET /api/Student/BySection?department=CS&section=B
         [Authorize(Roles = "Staff,HOD,Admin")]
         [HttpGet("BySection")]
-        public async Task<IActionResult> GetBySection([FromQuery] string department, [FromQuery] string? section = null)
+        public async Task<IActionResult> GetBySection([FromQuery] string department, [FromQuery] string? section = null, [FromQuery] int? year = null)
         {
             if (User.IsInRole("Staff"))
             {
@@ -279,12 +310,16 @@ namespace OnlineOD.Controllers
                 if (string.IsNullOrEmpty(staffIdClaim) || !int.TryParse(staffIdClaim, out var authStaffId) || authStaffId <= 0)
                     return Unauthorized(new { message = "Invalid or missing staff authentication token." });
 
-                var authStaff = await _staffService.GetStaffByIdAsync(authStaffId);
+                var authStaff = await _staffService.GetStaffAuthInfoAsync(authStaffId);
                 if (authStaff == null || !authStaff.IsActive)
                     return StatusCode(403, new { message = "Your staff account has been deactivated." });
 
+                if (!authStaff.HasClassCoordinatorRole)
+                    return StatusCode(403, new { message = "Event Coordinators do not have access to Class Coordinator students." });
+
                 department = authStaff.Department ?? "";
                 section = authStaff.Section;
+                year = authStaff.Year;
             }
             else if (User.IsInRole("HOD"))
             {
@@ -292,21 +327,21 @@ namespace OnlineOD.Controllers
                 if (string.IsNullOrEmpty(hodIdClaim) || !int.TryParse(hodIdClaim, out var authHodId) || authHodId <= 0)
                     return Unauthorized(new { message = "Invalid or missing HOD authentication token." });
 
-                var authHod = await _hodService.GetHodByIdAsync(authHodId);
+                var authHod = await _hodService.GetHodAuthInfoAsync(authHodId);
                 if (authHod == null || !authHod.IsActive)
                     return StatusCode(403, new { message = "HOD account not found or deactivated." });
 
                 department = authHod.Department ?? "";
             }
 
-            var list = await _studentService.GetStudentsBySectionAsync(department, section);
+            var list = await _studentService.GetStudentsBySectionAsync(department, section, year);
             return Ok(list);
         }
 
         // GET /api/Student/OdHistory?department=CSE&section=A
         [Authorize(Roles = "Staff,HOD,Admin")]
         [HttpGet("OdHistory")]
-        public async Task<IActionResult> GetOdHistory([FromQuery] string? department = null, [FromQuery] string? section = null)
+        public async Task<IActionResult> GetOdHistory([FromQuery] string? department = null, [FromQuery] string? section = null, [FromQuery] int? year = null)
         {
             if (User.IsInRole("Staff"))
             {
@@ -314,12 +349,16 @@ namespace OnlineOD.Controllers
                 if (string.IsNullOrEmpty(staffIdClaim) || !int.TryParse(staffIdClaim, out var authStaffId) || authStaffId <= 0)
                     return Unauthorized(new { message = "Invalid or missing staff authentication token." });
 
-                var authStaff = await _staffService.GetStaffByIdAsync(authStaffId);
+                var authStaff = await _staffService.GetStaffAuthInfoAsync(authStaffId);
                 if (authStaff == null || !authStaff.IsActive)
                     return StatusCode(403, new { message = "Your staff account has been deactivated." });
 
+                if (!authStaff.HasClassCoordinatorRole)
+                    return StatusCode(403, new { message = "Event Coordinators do not have access to Class Coordinator student history." });
+
                 department = authStaff.Department;
                 section = authStaff.Section;
+                year = authStaff.Year;
             }
             else if (User.IsInRole("HOD"))
             {
@@ -327,14 +366,14 @@ namespace OnlineOD.Controllers
                 if (string.IsNullOrEmpty(hodIdClaim) || !int.TryParse(hodIdClaim, out var authHodId) || authHodId <= 0)
                     return Unauthorized(new { message = "Invalid or missing HOD authentication token." });
 
-                var authHod = await _hodService.GetHodByIdAsync(authHodId);
+                var authHod = await _hodService.GetHodAuthInfoAsync(authHodId);
                 if (authHod == null || !authHod.IsActive)
                     return StatusCode(403, new { message = "HOD account not found or deactivated." });
 
                 department = authHod.Department;
             }
 
-            var list = await _studentService.GetStudentsOdHistoryAsync(department, section);
+            var list = await _studentService.GetStudentsOdHistoryAsync(department, section, year);
             return Ok(list);
         }
 
@@ -349,9 +388,12 @@ namespace OnlineOD.Controllers
             if (string.IsNullOrEmpty(staffIdClaim) || !int.TryParse(staffIdClaim, out var authStaffId) || authStaffId <= 0)
                 return Unauthorized(new { message = "Invalid or missing staff authentication token." });
 
-            var authStaff = await _staffService.GetStaffByIdAsync(authStaffId);
+            var authStaff = await _staffService.GetStaffAuthInfoAsync(authStaffId);
             if (authStaff == null || !authStaff.IsActive)
                 return StatusCode(403, new { message = "Your staff account has been deactivated." });
+
+            if (!authStaff.HasClassCoordinatorRole)
+                return StatusCode(403, new { message = "Only a Class Coordinator can manage student status." });
 
             try
             {

@@ -818,16 +818,23 @@ function initAdminApp() {
             const id = s.staffId ?? s.StaffId;
             const cat = s.category ?? s.Category ?? 'UG';
             const active = (s.isActive ?? s.IsActive) !== false;
-            const roleVal = s.staffRole ?? s.StaffRole ?? '';
+            const roleVal = (s.staffRole ?? s.StaffRole ?? '').trim();
             const compTypeName = s.competitionTypeName ?? s.CompetitionTypeName ?? '';
-            const isEventCoord = roleVal === 'Event Coordinator';
-            const roleDisplay = roleVal
-                ? (isEventCoord
+            const isDualRole = roleVal === 'Class & Event Coordinator';
+            const isEventOnly = roleVal === 'Event Coordinator';
+            const hasClass = !isEventOnly;
+            const hasEvent = isEventOnly || isDualRole;
+            const roleDisplay = isDualRole
+                ? `<div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start;">
+                        <span class="staff-role-badge role-class">Class Coordinator</span>
+                        <span class="staff-role-badge role-event">Event Coordinator</span>
+                        ${compTypeName ? `<div class="staff-assignment-sub"><span class="competition-type-pill">${esc(compTypeName)}</span></div>` : ''}
+                   </div>`
+                : (hasEvent
                     ? `<span class="staff-role-badge role-event">Event Coordinator</span>${compTypeName ? `<div class="staff-assignment-sub"><span class="competition-type-pill">${esc(compTypeName)}</span></div>` : ''}`
-                    : `<span class="staff-role-badge role-class">Class Coordinator</span>`)
-                : `<span class="staff-role-badge role-class">Class Coordinator</span>`;
-            const secCell = isEventCoord ? '-' : esc(s.section ?? s.Section ?? '-');
-            const yearCell = isEventCoord ? '-' : esc(s.year ?? s.Year ?? '-');
+                    : `<span class="staff-role-badge role-class">Class Coordinator</span>`);
+            const secCell = hasClass ? esc(s.section ?? s.Section ?? '-') : '-';
+            const yearCell = hasClass ? esc(s.year ?? s.Year ?? '-') : '-';
             const statusBtn = `<button type="button" class="account-toggle-switch ${active ? 'active' : 'inactive'}" data-toggle-id="${id}" data-role="staff" title="Status: ${active ? 'Active (ON)' : 'Deactivated (OFF)'}. Click to turn ${active ? 'OFF' : 'ON'}"><span class="toggle-slider"></span><span class="toggle-text">${active ? 'ON' : 'OFF'}</span></button>`;
             return `
             <tr>
@@ -1011,23 +1018,30 @@ function initAdminApp() {
         const compSel = document.getElementById('staffCompetitionType');
         const role = roleSel?.value || 'Class Coordinator';
 
-        if (role === 'Event Coordinator') {
-            if (classFields) classFields.style.display = 'none';
-            if (eventFields) eventFields.style.display = '';
-            if (!preserveValues) {
+        const showClass = role === 'Class Coordinator' || role === 'Class & Event Coordinator';
+        const showEvent = role === 'Event Coordinator' || role === 'Class & Event Coordinator';
+
+        if (classFields) classFields.style.display = showClass ? '' : 'none';
+        if (eventFields) eventFields.style.display = showEvent ? '' : 'none';
+
+        if (!preserveValues) {
+            if (!showClass) {
                 if (secSel) secSel.value = '';
                 if (yrSel) yrSel.value = '';
             }
-            await ensureCompetitionTypes();
-        } else {
-            if (classFields) classFields.style.display = '';
-            if (eventFields) eventFields.style.display = 'none';
-            if (!preserveValues && compSel) {
+            if (!showEvent && compSel) {
                 compSel.value = '';
             }
-            await ensureStaffAssignmentOptions();
-            populateStaffClassOptions(preserveValues ? (secSel?.value || '') : '', preserveValues ? (yrSel?.value || '') : '');
         }
+
+        const tasks = [];
+        if (showEvent) tasks.push(ensureCompetitionTypes());
+        if (showClass) {
+            tasks.push(ensureStaffAssignmentOptions().then(() => {
+                populateStaffClassOptions(preserveValues ? (secSel?.value || '') : '', preserveValues ? (yrSel?.value || '') : '');
+            }));
+        }
+        await Promise.all(tasks);
     }
 
     document.getElementById('staffRole')?.addEventListener('change', () => {
@@ -1064,9 +1078,13 @@ function initAdminApp() {
         const catEl = document.getElementById('staffCategory');
         if (catEl) catEl.value = s.category ?? s.Category ?? 'UG';
         document.getElementById('staffDept').value = s.department ?? s.Department ?? '';
-        const existingRole = s.staffRole ?? s.StaffRole ?? 'Class Coordinator';
+        const existingRole = (s.staffRole ?? s.StaffRole ?? 'Class Coordinator').trim();
         const roleEl = document.getElementById('staffRole');
-        if (roleEl) roleEl.value = (existingRole === 'Event Coordinator') ? 'Event Coordinator' : 'Class Coordinator';
+        if (roleEl) {
+            roleEl.value = (existingRole === 'Event Coordinator' || existingRole === 'Class & Event Coordinator')
+                ? existingRole
+                : 'Class Coordinator';
+        }
         document.getElementById('staffEmail').value = s.email ?? s.Email ?? '';
         document.getElementById('staffPassword').value = '';
         const staffPasswordHint = document.getElementById('staffPasswordHint');
@@ -1075,11 +1093,13 @@ function initAdminApp() {
         if (staffModalTitle) staffModalTitle.textContent = 'Edit Staff';
 
         await updateStaffRoleFields(false);
-        if ((roleEl?.value || 'Class Coordinator') === 'Event Coordinator') {
+        const curRole = roleEl?.value || 'Class Coordinator';
+        if (curRole === 'Event Coordinator' || curRole === 'Class & Event Coordinator') {
             const compSel = document.getElementById('staffCompetitionType');
             const compId = s.competitionTypeId ?? s.CompetitionTypeId ?? '';
             if (compSel && compId) compSel.value = String(compId);
-        } else {
+        }
+        if (curRole === 'Class Coordinator' || curRole === 'Class & Event Coordinator') {
             const existingSec = s.section ?? s.Section ?? '';
             const existingYear = s.year ?? s.Year ?? '';
             populateStaffClassOptions(existingSec, existingYear);
@@ -1153,7 +1173,8 @@ function initAdminApp() {
         const isEdit = !!id;
 
         const staffRole = document.getElementById('staffRole')?.value || 'Class Coordinator';
-        const isEventCoordinator = staffRole === 'Event Coordinator';
+        const hasClassRole = staffRole === 'Class Coordinator' || staffRole === 'Class & Event Coordinator';
+        const hasEventRole = staffRole === 'Event Coordinator' || staffRole === 'Class & Event Coordinator';
         const secVal = (document.getElementById('staffSection')?.value || '').trim();
         const yearVal = document.getElementById('staffYear')?.value || '';
         const compTypeVal = document.getElementById('staffCompetitionType')?.value || '';
@@ -1164,9 +1185,9 @@ function initAdminApp() {
             category: document.getElementById('staffCategory')?.value || 'UG',
             department: document.getElementById('staffDept').value.trim(),
             staffRole: staffRole,
-            section: isEventCoordinator ? null : secVal,
-            year: isEventCoordinator ? null : (yearVal ? parseInt(yearVal, 10) : null),
-            competitionTypeId: isEventCoordinator ? (compTypeVal ? parseInt(compTypeVal, 10) : null) : null,
+            section: hasClassRole ? secVal : null,
+            year: hasClassRole ? (yearVal ? parseInt(yearVal, 10) : null) : null,
+            competitionTypeId: hasEventRole ? (compTypeVal ? parseInt(compTypeVal, 10) : null) : null,
             email: document.getElementById('staffEmail').value.trim(),
             password: document.getElementById('staffPassword').value
         };
@@ -1179,7 +1200,13 @@ function initAdminApp() {
             showToast('error', 'Password is required for a new staff member.');
             return;
         }
-        if (isEventCoordinator) {
+        if (hasClassRole) {
+            if (!payload.section || !payload.year) {
+                showToast('error', 'Please select both Section and Year for Class Coordinator.');
+                return;
+            }
+        }
+        if (hasEventRole) {
             if (!competitionTypes.length) {
                 showToast('error', 'No competition types available. Please add a competition type in Settings → Event Type.');
                 return;
@@ -1187,11 +1214,6 @@ function initAdminApp() {
             if (!payload.competitionTypeId) {
                 showToast('error', 'Please select a Competition Type for Event Coordinator.');
                 document.getElementById('staffCompetitionType')?.focus();
-                return;
-            }
-        } else {
-            if (!payload.section || !payload.year) {
-                showToast('error', 'Please select both Section and Year for Class Coordinator.');
                 return;
             }
         }

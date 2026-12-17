@@ -295,6 +295,21 @@ using (var scope = app.Services.CreateScope())
                     ALTER TABLE ""OdApplies"" ADD COLUMN IF NOT EXISTS ""HodEmailSent"" boolean NOT NULL DEFAULT FALSE;
                     CREATE INDEX IF NOT EXISTS ""IX_OdApplies_CompetitionTypeId"" ON ""OdApplies"" (""CompetitionTypeId"");
                     CREATE INDEX IF NOT EXISTS ""IX_OdApplies_EventCoordinatorStatus"" ON ""OdApplies"" (""EventCoordinatorStatus"");
+                    ALTER TABLE ""WorkingDayOverrides"" ADD COLUMN IF NOT EXISTS ""CreatedByRole"" varchar(20) NULL;
+                    ALTER TABLE ""WorkingDayOverrides"" ADD COLUMN IF NOT EXISTS ""CreatedById"" integer NULL;
+                    ALTER TABLE ""WorkingDayOverrides"" ADD COLUMN IF NOT EXISTS ""CreatedByName"" varchar(150) NULL;
+                    ALTER TABLE ""WorkingDayOverrides"" ADD COLUMN IF NOT EXISTS ""UpdatedByRole"" varchar(20) NULL;
+                    ALTER TABLE ""WorkingDayOverrides"" ADD COLUMN IF NOT EXISTS ""UpdatedById"" integer NULL;
+                    ALTER TABLE ""WorkingDayOverrides"" ADD COLUMN IF NOT EXISTS ""UpdatedByName"" varchar(150) NULL;
+                    CREATE INDEX IF NOT EXISTS ""IX_OdApplies_StudentId"" ON ""OdApplies"" (""StudentId"");
+                    CREATE INDEX IF NOT EXISTS ""IX_OdApplies_AppliedDate"" ON ""OdApplies"" (""AppliedDate"");
+                    CREATE INDEX IF NOT EXISTS ""IX_OdApplies_EventCoordinatorId"" ON ""OdApplies"" (""EventCoordinatorId"");
+                    CREATE INDEX IF NOT EXISTS ""IX_OdApplies_Dept_Fac_Hod"" ON ""OdApplies"" (""department"", ""FacultyStatus"", ""HodStatus"");
+                    CREATE INDEX IF NOT EXISTS ""IX_OdCertificates_OdId"" ON ""OdCertificates"" (""OdId"");
+                    CREATE INDEX IF NOT EXISTS ""IX_Students_Dept_Year_Sec"" ON ""Students"" (""Department"", ""Year"", ""Section"");
+                    CREATE INDEX IF NOT EXISTS ""IX_Students_Year"" ON ""Students"" (""Year"");
+                    CREATE INDEX IF NOT EXISTS ""IX_WorkingDayOverrides_CreatedById"" ON ""WorkingDayOverrides"" (""CreatedById"");
+                    CREATE INDEX IF NOT EXISTS ""IX_WorkingDayOverrides_Year"" ON ""WorkingDayOverrides"" (""Year"");
                 ");
             }
             else
@@ -434,6 +449,34 @@ using (var scope = app.Services.CreateScope())
                         ALTER TABLE [OdApplies] ADD [StaffOverrideReason] nvarchar(500) NULL;
                     IF COL_LENGTH('OdApplies', 'HodEmailSent') IS NULL
                         ALTER TABLE [OdApplies] ADD [HodEmailSent] bit NOT NULL CONSTRAINT DF_OdApplies_HodEmailSent DEFAULT 0;
+
+                    IF COL_LENGTH('WorkingDayOverrides', 'CreatedByRole') IS NULL
+                        ALTER TABLE [WorkingDayOverrides] ADD [CreatedByRole] nvarchar(20) NULL;
+                    IF COL_LENGTH('WorkingDayOverrides', 'CreatedById') IS NULL
+                        ALTER TABLE [WorkingDayOverrides] ADD [CreatedById] int NULL;
+                    IF COL_LENGTH('WorkingDayOverrides', 'CreatedByName') IS NULL
+                        ALTER TABLE [WorkingDayOverrides] ADD [CreatedByName] nvarchar(150) NULL;
+                    IF COL_LENGTH('WorkingDayOverrides', 'UpdatedByRole') IS NULL
+                        ALTER TABLE [WorkingDayOverrides] ADD [UpdatedByRole] nvarchar(20) NULL;
+                    IF COL_LENGTH('WorkingDayOverrides', 'UpdatedById') IS NULL
+                        ALTER TABLE [WorkingDayOverrides] ADD [UpdatedById] int NULL;
+                    IF COL_LENGTH('WorkingDayOverrides', 'UpdatedByName') IS NULL
+                        ALTER TABLE [WorkingDayOverrides] ADD [UpdatedByName] nvarchar(150) NULL;
+
+                    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_OdApplies_StudentId' AND object_id = OBJECT_ID('OdApplies'))
+                        CREATE INDEX [IX_OdApplies_StudentId] ON [OdApplies] ([StudentId]);
+                    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_OdApplies_AppliedDate' AND object_id = OBJECT_ID('OdApplies'))
+                        CREATE INDEX [IX_OdApplies_AppliedDate] ON [OdApplies] ([AppliedDate]);
+                    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_OdApplies_EventCoordinatorId' AND object_id = OBJECT_ID('OdApplies'))
+                        CREATE INDEX [IX_OdApplies_EventCoordinatorId] ON [OdApplies] ([EventCoordinatorId]);
+                    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_OdCertificates_OdId' AND object_id = OBJECT_ID('OdCertificates'))
+                        CREATE INDEX [IX_OdCertificates_OdId] ON [OdCertificates] ([OdId]);
+                    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_Students_Year' AND object_id = OBJECT_ID('Students'))
+                        CREATE INDEX [IX_Students_Year] ON [Students] ([Year]);
+                    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_WorkingDayOverrides_CreatedById' AND object_id = OBJECT_ID('WorkingDayOverrides'))
+                        CREATE INDEX [IX_WorkingDayOverrides_CreatedById] ON [WorkingDayOverrides] ([CreatedById]);
+                    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_WorkingDayOverrides_Year' AND object_id = OBJECT_ID('WorkingDayOverrides'))
+                        CREATE INDEX [IX_WorkingDayOverrides_Year] ON [WorkingDayOverrides] ([Year]);
                 ");
             }
         }

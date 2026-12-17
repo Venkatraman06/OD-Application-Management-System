@@ -20,7 +20,23 @@ namespace OnlineOD.Service
 
         public async Task<List<Student>> GetAllStudentsAsync()
         {
-            return await _context.Students.ToListAsync();
+            return await _context.Students
+                .AsNoTracking()
+                .Select(s => new Student
+                {
+                    StudentId = s.StudentId,
+                    Name = s.Name,
+                    RegisterNumber = s.RegisterNumber,
+                    Department = s.Department,
+                    Section = s.Section,
+                    Year = s.Year,
+                    semester = s.semester,
+                    Category = s.Category,
+                    DOB = s.DOB,
+                    Email = s.Email,
+                    IsActive = s.IsActive
+                })
+                .ToListAsync();
         }
 
         // Get student by ID
@@ -136,16 +152,17 @@ namespace OnlineOD.Service
         {
             if (string.IsNullOrWhiteSpace(registerNumber)) return null;
             return await _context.Students
+                .AsNoTracking()
                 .FirstOrDefaultAsync(s => s.RegisterNumber == registerNumber);
         }
 
-        // Get students filtered by department and section (for Staff 'My Students' view)
-        public async Task<List<Student>> GetStudentsBySectionAsync(string department, string? section)
+        // Get students filtered by department, section, and year (strict scope for Staff 'My Students' view)
+        public async Task<List<Student>> GetStudentsBySectionAsync(string department, string? section, int? year = null)
         {
             var dept = (department ?? "").Trim().ToLower();
             var sec = (section ?? "").Trim().ToLower();
 
-            var query = _context.Students.AsQueryable();
+            var query = _context.Students.AsNoTracking().AsQueryable();
 
             if (!string.IsNullOrEmpty(dept))
             {
@@ -157,15 +174,51 @@ namespace OnlineOD.Service
                 query = query.Where(s => (s.Section ?? "").Trim().ToLower() == sec);
             }
 
-            return await query.OrderBy(s => s.RegisterNumber).ToListAsync();
+            if (year.HasValue && year.Value > 0)
+            {
+                query = query.Where(s => s.Year == year.Value);
+            }
+
+            return await query
+                .OrderBy(s => s.RegisterNumber)
+                .Select(s => new Student
+                {
+                    StudentId = s.StudentId,
+                    Name = s.Name,
+                    RegisterNumber = s.RegisterNumber,
+                    Department = s.Department,
+                    Section = s.Section,
+                    Year = s.Year,
+                    semester = s.semester,
+                    Category = s.Category,
+                    DOB = s.DOB,
+                    Email = s.Email,
+                    IsActive = s.IsActive
+                })
+                .ToListAsync();
         }
 
-        // Toggle student active/deactive status with strict Staff Section authorization
+        // Toggle student active/deactive status with strict Class Coordinator (Department + Year + Section) authorization
         public async Task<Student?> ToggleStudentStatusAsync(int studentId, int staffId)
         {
-            var staff = await _context.Staffs.FindAsync(staffId);
+            var staff = await _context.Staffs
+                .AsNoTracking()
+                .Where(s => s.StaffId == staffId)
+                .Select(s => new Staff
+                {
+                    StaffId = s.StaffId,
+                    Department = s.Department,
+                    Section = s.Section,
+                    Year = s.Year,
+                    StaffRole = s.StaffRole,
+                    IsActive = s.IsActive
+                })
+                .FirstOrDefaultAsync();
             if (staff == null)
                 throw new UnauthorizedAccessException("Staff member not found.");
+
+            if (!staff.HasClassCoordinatorRole)
+                throw new UnauthorizedAccessException("Only a Class Coordinator can activate or deactivate class students.");
 
             var student = await _context.Students.FindAsync(studentId);
             if (student == null)
@@ -176,9 +229,11 @@ namespace OnlineOD.Service
             var staffSec = (staff.Section ?? "").Trim().ToLower();
             var studentSec = (student.Section ?? "").Trim().ToLower();
 
-            if (staffDept != studentDept || (!string.IsNullOrEmpty(staffSec) && staffSec != studentSec))
+            if (staffDept != studentDept ||
+                (!string.IsNullOrEmpty(staffSec) && staffSec != studentSec) ||
+                (staff.Year.HasValue && staff.Year.Value > 0 && staff.Year.Value != student.Year))
             {
-                throw new UnauthorizedAccessException("You are only authorized to activate or deactivate students in your assigned class section.");
+                throw new UnauthorizedAccessException("You are only authorized to activate or deactivate students in your assigned department, year, and section.");
             }
 
             student.IsActive = !student.IsActive;
@@ -186,10 +241,10 @@ namespace OnlineOD.Service
             return student;
         }
 
-        // Get all students (or filtered by department/section) with calculated OD counts (Total, Approved, Rejected)
-        public async Task<List<StudentOdHistoryDto>> GetStudentsOdHistoryAsync(string? department = null, string? section = null)
+        // Get all students (or strictly filtered by department/section/year) with calculated OD counts (Total, Approved, Rejected)
+        public async Task<List<StudentOdHistoryDto>> GetStudentsOdHistoryAsync(string? department = null, string? section = null, int? year = null)
         {
-            var query = _context.Students.AsQueryable();
+            var query = _context.Students.AsNoTracking().AsQueryable();
             var dept = (department ?? "").Trim().ToLower();
             var sec = (section ?? "").Trim().ToLower();
 
@@ -203,34 +258,97 @@ namespace OnlineOD.Service
                 query = query.Where(s => (s.Section ?? "").Trim().ToLower() == sec);
             }
 
-            var students = await query.OrderBy(s => s.RegisterNumber).ToListAsync();
-            var allOds = await _context.OdApplies.ToListAsync();
+            if (year.HasValue && year.Value > 0)
+            {
+                query = query.Where(s => s.Year == year.Value);
+            }
 
-            var result = new List<StudentOdHistoryDto>();
+            var students = await query
+                .OrderBy(s => s.RegisterNumber)
+                .Select(s => new
+                {
+                    s.StudentId,
+                    s.Name,
+                    s.RegisterNumber,
+                    s.Department,
+                    s.Section,
+                    s.Year
+                })
+                .ToListAsync();
+
+            if (students.Count == 0)
+                return new List<StudentOdHistoryDto>();
+
+            var studentIds = students.Select(s => s.StudentId).ToList();
+            var relevantOds = await _context.OdApplies
+                .AsNoTracking()
+                .Where(o => studentIds.Contains(o.StudentId) || o.IsGroupOd)
+                .Select(o => new
+                {
+                    o.StudentId,
+                    o.registerNumber,
+                    o.IsGroupOd,
+                    o.RegisterNumbers,
+                    o.FacultyRejectedRegisterNumbers,
+                    o.HodApprovedRegisterNumbers,
+                    o.FacultyStatus,
+                    o.HodStatus
+                })
+                .ToListAsync();
+
+            // Index ODs by StudentId and by RegisterNumber once (O(N) instead of O(N*M))
+            var odsByStudentId = relevantOds.GroupBy(o => o.StudentId).ToDictionary(g => g.Key, g => g.ToList());
+            var odsByReg = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+            for (int idx = 0; idx < relevantOds.Count; idx++)
+            {
+                var o = relevantOds[idx];
+                if (!string.IsNullOrWhiteSpace(o.registerNumber))
+                {
+                    var key = o.registerNumber.Trim();
+                    if (!odsByReg.TryGetValue(key, out var list)) { list = new List<int>(); odsByReg[key] = list; }
+                    list.Add(idx);
+                }
+                if (o.IsGroupOd && !string.IsNullOrWhiteSpace(o.RegisterNumbers))
+                {
+                    var members = o.RegisterNumbers.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    foreach (var m in members)
+                    {
+                        if (!odsByReg.TryGetValue(m, out var list)) { list = new List<int>(); odsByReg[m] = list; }
+                        list.Add(idx);
+                    }
+                }
+            }
+
+            var result = new List<StudentOdHistoryDto>(students.Count);
 
             foreach (var s in students)
             {
                 var reg = (s.RegisterNumber ?? "").Trim().ToLower();
+                var matchedIdx = new HashSet<int>();
 
-                // Find all ODs where this student is the primary applicant or a group member
-                var matchingOds = allOds.Where(o =>
+                if (odsByStudentId.ContainsKey(s.StudentId))
                 {
-                    if (o.StudentId == s.StudentId) return true;
-                    if (!string.IsNullOrWhiteSpace(o.registerNumber) && o.registerNumber.Trim().ToLower() == reg) return true;
-                    if (o.IsGroupOd && !string.IsNullOrWhiteSpace(o.RegisterNumbers))
+                    for (int i = 0; i < relevantOds.Count; i++)
                     {
-                        var members = o.RegisterNumbers.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                        return members.Any(m => m.ToLower() == reg);
+                        if (relevantOds[i].StudentId == s.StudentId)
+                            matchedIdx.Add(i);
                     }
-                    return false;
-                }).ToList();
+                }
+                if (!string.IsNullOrEmpty(reg) && odsByReg.TryGetValue(reg, out var idxList))
+                {
+                    foreach (var idx in idxList)
+                    {
+                        matchedIdx.Add(idx);
+                    }
+                }
 
-                int totalCount = matchingOds.Count;
+                int totalCount = matchedIdx.Count;
                 int approvedCount = 0;
                 int rejectedCount = 0;
 
-                foreach (var od in matchingOds)
+                foreach (var idx in matchedIdx)
                 {
+                    var od = relevantOds[idx];
                     bool isIndividualRejected = false;
                     bool isIndividualOverridden = false;
 

@@ -5,7 +5,9 @@ namespace OnlineOD.Service
     public interface IHodService
     {
         Task<List<Hod>> GetAllHodAsync();
-        Task<Hod> GetHodByIdAsync(int id);
+        Task<List<Hod>> GetAllHodSummaryAsync();
+        Task<Hod?> GetHodByIdAsync(int id);
+        Task<Hod?> GetHodAuthInfoAsync(int id);
         Task<Hod> AddHodAsync(Hod hod);
         Task<Hod> UpdateHodAsync(Hod hod);
         Task<bool> DeleteHodAsync(int id);

@@ -70,7 +70,12 @@ namespace OnlineOD.Service
 
                 foreach (var o in overrides)
                 {
-                    ApplyOverrideInternal(o.Date, o.IsWorking, o.DayType, o.Name, o.Department, o.Course, o.Year, o.Section, o.Id);
+                    var displayEditor = !string.IsNullOrWhiteSpace(o.UpdatedByName) ? o.UpdatedByName : o.CreatedByName;
+                    ApplyOverrideInternal(
+                        o.Date, o.IsWorking, o.DayType, o.Name, o.Department, o.Course, o.Year, o.Section,
+                        o.Id, displayEditor,
+                        o.CreatedByRole, o.CreatedById, o.CreatedByName,
+                        o.UpdatedByRole, o.UpdatedById, o.UpdatedByName);
                 }
             }
         }
@@ -90,16 +95,21 @@ namespace OnlineOD.Service
         }
 
         public static bool ApplyOverride(string dateStr, bool isWorking, string? dayType = null, string? name = null,
-            string? department = null, string? course = null, int? year = null, string? section = null, int id = 0, string? addedBy = null)
+            string? department = null, string? course = null, int? year = null, string? section = null, int id = 0, string? addedBy = null,
+            string? createdByRole = null, int? createdById = null, string? createdByName = null,
+            string? updatedByRole = null, int? updatedById = null, string? updatedByName = null)
         {
             lock (_lock)
             {
-                return ApplyOverrideInternal(dateStr, isWorking, dayType, name, department, course, year, section, id, addedBy);
+                return ApplyOverrideInternal(dateStr, isWorking, dayType, name, department, course, year, section, id, addedBy,
+                    createdByRole, createdById, createdByName, updatedByRole, updatedById, updatedByName);
             }
         }
 
         private static bool ApplyOverrideInternal(string dateStr, bool isWorking, string? dayType = null, string? name = null,
-            string? department = null, string? course = null, int? year = null, string? section = null, int id = 0, string? addedBy = null)
+            string? department = null, string? course = null, int? year = null, string? section = null, int id = 0, string? addedBy = null,
+            string? createdByRole = null, int? createdById = null, string? createdByName = null,
+            string? updatedByRole = null, int? updatedById = null, string? updatedByName = null)
         {
             var normalized = Normalize(dateStr);
             if (normalized == null) return false;
@@ -145,11 +155,19 @@ namespace OnlineOD.Service
                     existing.Course = cleanCourse;
                     existing.Year = cleanYear;
                     existing.Section = cleanSec;
-                    if (!string.IsNullOrWhiteSpace(addedBy)) existing.AddedBy = addedBy;
+                    if (!string.IsNullOrWhiteSpace(createdByRole)) existing.CreatedByRole = createdByRole;
+                    if (createdById.HasValue) existing.CreatedById = createdById;
+                    if (!string.IsNullOrWhiteSpace(createdByName)) existing.CreatedByName = createdByName;
+                    if (!string.IsNullOrWhiteSpace(updatedByRole)) existing.UpdatedByRole = updatedByRole;
+                    if (updatedById.HasValue) existing.UpdatedById = updatedById;
+                    if (!string.IsNullOrWhiteSpace(updatedByName)) existing.UpdatedByName = updatedByName;
+                    var effectiveAddedBy = !string.IsNullOrWhiteSpace(addedBy) ? addedBy : (!string.IsNullOrWhiteSpace(updatedByName) ? updatedByName : createdByName);
+                    if (!string.IsNullOrWhiteSpace(effectiveAddedBy)) existing.AddedBy = effectiveAddedBy;
                     if (id > 0) existing.Id = id;
                 }
                 else
                 {
+                    var effectiveAddedBy = !string.IsNullOrWhiteSpace(addedBy) ? addedBy : (!string.IsNullOrWhiteSpace(updatedByName) ? updatedByName : createdByName);
                     _specialDaysList.Add(new SpecialDayItem
                     {
                         Id = id,
@@ -160,7 +178,13 @@ namespace OnlineOD.Service
                         Course = cleanCourse,
                         Year = cleanYear,
                         Section = cleanSec,
-                        AddedBy = addedBy
+                        AddedBy = effectiveAddedBy,
+                        CreatedByRole = createdByRole,
+                        CreatedById = createdById,
+                        CreatedByName = createdByName,
+                        UpdatedByRole = updatedByRole,
+                        UpdatedById = updatedById,
+                        UpdatedByName = updatedByName
                     });
                 }
             }
@@ -310,5 +334,11 @@ namespace OnlineOD.Service
         public int? Year { get; set; }
         public string? Section { get; set; }
         public string? AddedBy { get; set; }
+        public string? CreatedByRole { get; set; }
+        public int? CreatedById { get; set; }
+        public string? CreatedByName { get; set; }
+        public string? UpdatedByRole { get; set; }
+        public int? UpdatedById { get; set; }
+        public string? UpdatedByName { get; set; }
     }
 }

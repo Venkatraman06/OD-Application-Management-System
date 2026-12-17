@@ -50,4 +50,35 @@
         public string ToDate { get; set; } = "";
         public bool CertificateVerified { get; set; }
     }
+
+    public class EventCoordinatorAnalyticsSummaryDto : AnalyticsSummaryDto
+    {
+        public int TotalCompetitionOds { get; set; }
+        public int ApprovedOds { get; set; }
+        public int RejectedOds { get; set; }
+        public int PendingOds { get; set; }
+        public int EcPendingCount { get; set; }
+        public int EcApprovedCount { get; set; }
+        public int EcRejectedCount { get; set; }
+        public int StaffOverrideCount { get; set; }
+        public int CertificatesUploadedCount { get; set; }
+        public int CertificatesVerifiedCount { get; set; }
+        public string? CompetitionTypeName { get; set; }
+        public List<AnalyticsYearBreakdownDto> YearBreakdown { get; set; } = new();
+        public List<AnalyticsSectionBreakdownDto> SectionBreakdown { get; set; } = new();
+    }
+
+    public class AnalyticsYearBreakdownDto
+    {
+        public int Year { get; set; }
+        public int OdCount { get; set; }
+        public int ApprovedCount { get; set; }
+    }
+
+    public class AnalyticsSectionBreakdownDto
+    {
+        public string Section { get; set; } = string.Empty;
+        public int OdCount { get; set; }
+        public int ApprovedCount { get; set; }
+    }
 }

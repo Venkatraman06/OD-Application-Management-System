@@ -19,16 +19,71 @@ namespace OnlineOD.Service
         public async Task<List<Staff>> GetAllStaffAsync()
         {
             return await _context.Staffs
+                .AsNoTracking()
                 .Include(s => s.CompetitionType)
                 .ToListAsync();
         }
 
-        // this will get the staff details by id from my database
-        public async Task<Staff> GetStaffByIdAsync(int id)
+        public async Task<List<Staff>> GetAllStaffSummaryAsync()
         {
             return await _context.Staffs
+                .AsNoTracking()
+                .Select(s => new Staff
+                {
+                    StaffId = s.StaffId,
+                    Name = s.Name,
+                    RollNumber = s.RollNumber,
+                    Department = s.Department,
+                    Section = s.Section,
+                    Year = s.Year,
+                    StaffRole = s.StaffRole,
+                    CompetitionTypeId = s.CompetitionTypeId,
+                    CompetitionType = s.CompetitionType == null ? null : new CompetitionType
+                    {
+                        Id = s.CompetitionType.Id,
+                        Name = s.CompetitionType.Name
+                    },
+                    Email = s.Email,
+                    Category = s.Category,
+                    IsActive = s.IsActive
+                })
+                .ToListAsync();
+        }
+
+        // this will get the staff details by id from my database
+        public async Task<Staff?> GetStaffByIdAsync(int id)
+        {
+            return await _context.Staffs
+                .AsNoTracking()
                 .Include(s => s.CompetitionType)
                 .FirstOrDefaultAsync(s => s.StaffId == id);
+        }
+
+        public async Task<Staff?> GetStaffAuthInfoAsync(int id)
+        {
+            return await _context.Staffs
+                .AsNoTracking()
+                .Where(s => s.StaffId == id)
+                .Select(s => new Staff
+                {
+                    StaffId = s.StaffId,
+                    Name = s.Name,
+                    RollNumber = s.RollNumber,
+                    Department = s.Department,
+                    Section = s.Section,
+                    Year = s.Year,
+                    StaffRole = s.StaffRole,
+                    CompetitionTypeId = s.CompetitionTypeId,
+                    CompetitionType = s.CompetitionType == null ? null : new CompetitionType
+                    {
+                        Id = s.CompetitionType.Id,
+                        Name = s.CompetitionType.Name
+                    },
+                    Email = s.Email,
+                    Category = s.Category,
+                    IsActive = s.IsActive
+                })
+                .FirstOrDefaultAsync();
         }
 
         // this will add the staff details to my database
@@ -87,8 +142,29 @@ namespace OnlineOD.Service
                 return null;
 
             var staff = await _context.Staffs
-                .Include(s => s.CompetitionType)
-                .FirstOrDefaultAsync(s => s.Name == username || s.RollNumber == username);
+                .AsNoTracking()
+                .Where(s => s.Name == username || s.RollNumber == username)
+                .Select(s => new Staff
+                {
+                    StaffId = s.StaffId,
+                    Name = s.Name,
+                    RollNumber = s.RollNumber,
+                    Department = s.Department,
+                    Section = s.Section,
+                    Year = s.Year,
+                    StaffRole = s.StaffRole,
+                    CompetitionTypeId = s.CompetitionTypeId,
+                    CompetitionType = s.CompetitionType == null ? null : new CompetitionType
+                    {
+                        Id = s.CompetitionType.Id,
+                        Name = s.CompetitionType.Name
+                    },
+                    Password = s.Password,
+                    Email = s.Email,
+                    Category = s.Category,
+                    IsActive = s.IsActive
+                })
+                .FirstOrDefaultAsync();
 
             if (staff == null || string.IsNullOrEmpty(staff.Password))
                 return null;
@@ -127,8 +203,12 @@ namespace OnlineOD.Service
             {
                 if (needsRehash)
                 {
-                    staff.Password = _passwordHasher.HashPassword(staff, password);
-                    await _context.SaveChangesAsync();
+                    var tracked = await _context.Staffs.FindAsync(staff.StaffId);
+                    if (tracked != null)
+                    {
+                        tracked.Password = _passwordHasher.HashPassword(tracked, password);
+                        await _context.SaveChangesAsync();
+                    }
                 }
                 return staff;
             }

@@ -32,39 +32,33 @@ namespace OnlineOD.Controllers
             _emailQueue = emailQueue;
         }
 
-        // GET /api/OdApply — all ODs (scoped by role: Staff/HOD see their department; Admin sees all)
+        // GET /api/OdApply — all ODs (scoped by role: Class Staff -> Dept+Year+Section, EC -> Dept+CompetitionTypeId, HOD -> Dept, Admin -> All)
         [Authorize(Roles = "Staff,HOD,Admin")]
         [HttpGet]
-        public async Task<IActionResult> GetAllOd()
+        public async Task<IActionResult> GetAllOd([FromQuery] string? mode = null)
         {
-            var all = await _service.GetAllOdApplyAsync();
-
             if (User.IsInRole("Staff"))
             {
                 var staffIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
                 if (string.IsNullOrEmpty(staffIdClaim) || !int.TryParse(staffIdClaim, out var authStaffId) || authStaffId <= 0)
                     return Unauthorized(new { message = "Invalid or missing staff authentication token." });
 
-                var authStaff = await _staffService.GetStaffByIdAsync(authStaffId);
+                var authStaff = await _staffService.GetStaffAuthInfoAsync(authStaffId);
                 if (authStaff == null || !authStaff.IsActive)
                     return StatusCode(403, new { message = "Your staff account has been deactivated." });
 
-                if (authStaff.StaffRole == "Event Coordinator")
-                    return StatusCode(403, new { message = "Event Coordinators cannot alter OD dates." });
+                bool wantEc = string.Equals(mode, "ec", StringComparison.OrdinalIgnoreCase);
+                if (wantEc || !authStaff.HasClassCoordinatorRole)
+                {
+                    if (!authStaff.HasEventCoordinatorRole)
+                        return StatusCode(403, new { message = "You do not have an Event Coordinator assignment." });
 
-                var dept = (authStaff.Department ?? "").Trim().ToLower();
-                if (authStaff.StaffRole == "Event Coordinator")
-                {
-                    all = await _service.GetForEventCoordinatorAsync(authStaffId);
+                    var ecOds = await _service.GetForEventCoordinatorAsync(authStaffId);
+                    return Ok(ecOds);
                 }
-                else
-                {
-                    var sec = NormalizeSection(authStaff.Section);
-                    all = all.Where(o =>
-                        (o.department ?? "").Trim().ToLower() == dept &&
-                        (string.IsNullOrEmpty(sec) || NormalizeSection(o.Section) == sec)
-                    ).ToList();
-                }
+
+                var classOds = await _service.GetByDepartmentAsync(authStaff.Department ?? "", authStaff.Section, authStaff.Year);
+                return Ok(classOds);
             }
             else if (User.IsInRole("HOD"))
             {
@@ -72,14 +66,15 @@ namespace OnlineOD.Controllers
                 if (string.IsNullOrEmpty(hodIdClaim) || !int.TryParse(hodIdClaim, out var authHodId) || authHodId <= 0)
                     return Unauthorized(new { message = "Invalid or missing HOD authentication token." });
 
-                var authHod = await _hodService.GetHodByIdAsync(authHodId);
+                var authHod = await _hodService.GetHodAuthInfoAsync(authHodId);
                 if (authHod == null || !authHod.IsActive)
                     return StatusCode(403, new { message = "HOD account not found or deactivated." });
 
-                var dept = (authHod.Department ?? "").Trim().ToLower();
-                all = all.Where(o => (o.department ?? "").Trim().ToLower() == dept).ToList();
+                var deptOds = await _service.GetByDepartmentAsync(authHod.Department ?? "");
+                return Ok(deptOds);
             }
 
+            var all = await _service.GetAllOdApplyAsync();
             return Ok(all);
         }
 
@@ -116,27 +111,27 @@ namespace OnlineOD.Controllers
                 if (string.IsNullOrEmpty(staffIdClaim) || !int.TryParse(staffIdClaim, out var authStaffId) || authStaffId <= 0)
                     return Unauthorized(new { message = "Invalid or missing staff authentication token." });
 
-                var authStaff = await _staffService.GetStaffByIdAsync(authStaffId);
+                var authStaff = await _staffService.GetStaffAuthInfoAsync(authStaffId);
                 if (authStaff == null || !authStaff.IsActive)
                     return StatusCode(403, new { message = "Your staff account has been deactivated." });
 
-                if (authStaff.StaffRole == "Event Coordinator")
-                    return StatusCode(403, new { message = "Event Coordinators cannot alter OD dates." });
-
                 var dept = (authStaff.Department ?? "").Trim().ToLower();
-                if ((od.department ?? "").Trim().ToLower() != dept)
-                    return StatusCode(403, new { message = "You are not authorized to view OD applications outside of your department." });
+                bool matchesEc = authStaff.HasEventCoordinatorRole
+                    && od.RequiresEventCoordinatorAck
+                    && authStaff.CompetitionTypeId.HasValue
+                    && od.CompetitionTypeId == authStaff.CompetitionTypeId.Value
+                    && (od.department ?? "").Trim().ToLower() == dept
+                    && !string.Equals(od.EventCoordinatorStatus, "Not Assigned", StringComparison.OrdinalIgnoreCase);
 
-                if (authStaff.StaffRole == "Event Coordinator")
+                bool matchesClass = false;
+                if (authStaff.HasClassCoordinatorRole)
                 {
-                    if (!od.RequiresEventCoordinatorAck
-                        || !authStaff.CompetitionTypeId.HasValue
-                        || od.CompetitionTypeId != authStaff.CompetitionTypeId.Value
-                        || string.Equals(od.EventCoordinatorStatus, "Not Assigned", StringComparison.OrdinalIgnoreCase))
-                    {
-                        return StatusCode(403, new { message = "You are not authorized to view OD applications outside of your assigned competition type." });
-                    }
+                    var classOds = await _service.GetByDepartmentAsync(authStaff.Department ?? "", authStaff.Section, authStaff.Year);
+                    matchesClass = classOds.Any(x => x.OdId == od.OdId);
                 }
+
+                if (!matchesEc && !matchesClass)
+                    return StatusCode(403, new { message = "You are not authorized to view this OD application." });
             }
             else if (User.IsInRole("HOD"))
             {
@@ -144,7 +139,7 @@ namespace OnlineOD.Controllers
                 if (string.IsNullOrEmpty(hodIdClaim) || !int.TryParse(hodIdClaim, out var authHodId) || authHodId <= 0)
                     return Unauthorized(new { message = "Invalid or missing HOD authentication token." });
 
-                var authHod = await _hodService.GetHodByIdAsync(authHodId);
+                var authHod = await _hodService.GetHodAuthInfoAsync(authHodId);
                 if (authHod == null || !authHod.IsActive)
                     return StatusCode(403, new { message = "HOD account not found or deactivated." });
 
@@ -223,9 +218,9 @@ namespace OnlineOD.Controllers
         // Fix for faculty certificates view
         [Authorize(Roles = "Staff,HOD,Admin")]
         [HttpGet("WithCertificates")]
-        public async Task<IActionResult> GetWithCertificates()
+        public async Task<IActionResult> GetWithCertificates([FromQuery] string? mode = null)
         {
-            var all = await _service.GetAllOdApplyAsync();
+            List<OdApply> all;
 
             if (User.IsInRole("Staff"))
             {
@@ -233,15 +228,22 @@ namespace OnlineOD.Controllers
                 if (string.IsNullOrEmpty(staffIdClaim) || !int.TryParse(staffIdClaim, out var authStaffId) || authStaffId <= 0)
                     return Unauthorized(new { message = "Invalid or missing staff authentication token." });
 
-                var authStaff = await _staffService.GetStaffByIdAsync(authStaffId);
+                var authStaff = await _staffService.GetStaffAuthInfoAsync(authStaffId);
                 if (authStaff == null || !authStaff.IsActive)
                     return StatusCode(403, new { message = "Your staff account has been deactivated." });
 
-                if (authStaff.StaffRole == "Event Coordinator")
-                    return StatusCode(403, new { message = "Event Coordinators cannot alter OD dates." });
+                bool wantEc = string.Equals(mode, "ec", StringComparison.OrdinalIgnoreCase);
+                if (wantEc || !authStaff.HasClassCoordinatorRole)
+                {
+                    if (!authStaff.HasEventCoordinatorRole)
+                        return StatusCode(403, new { message = "You do not have an Event Coordinator assignment." });
 
-                var dept = (authStaff.Department ?? "").Trim().ToLower();
-                all = all.Where(o => (o.department ?? "").Trim().ToLower() == dept).ToList();
+                    all = await _service.GetForEventCoordinatorAsync(authStaffId);
+                }
+                else
+                {
+                    all = await _service.GetByDepartmentAsync(authStaff.Department ?? "", authStaff.Section, authStaff.Year);
+                }
             }
             else if (User.IsInRole("HOD"))
             {
@@ -249,12 +251,15 @@ namespace OnlineOD.Controllers
                 if (string.IsNullOrEmpty(hodIdClaim) || !int.TryParse(hodIdClaim, out var authHodId) || authHodId <= 0)
                     return Unauthorized(new { message = "Invalid or missing HOD authentication token." });
 
-                var authHod = await _hodService.GetHodByIdAsync(authHodId);
+                var authHod = await _hodService.GetHodAuthInfoAsync(authHodId);
                 if (authHod == null || !authHod.IsActive)
                     return StatusCode(403, new { message = "HOD account not found or deactivated." });
 
-                var dept = (authHod.Department ?? "").Trim().ToLower();
-                all = all.Where(o => (o.department ?? "").Trim().ToLower() == dept).ToList();
+                all = await _service.GetByDepartmentAsync(authHod.Department ?? "");
+            }
+            else
+            {
+                all = await _service.GetAllOdApplyAsync();
             }
 
             var certs = all.Where(o => !string.IsNullOrEmpty(o.CertificatePhotoUrl))
@@ -333,19 +338,20 @@ namespace OnlineOD.Controllers
                 var targetDept = (result.department ?? dto.department ?? "").Trim().ToLower();
                 var normalizedInvolved = involvedSections.Select(NormalizeSection).Where(s => !string.IsNullOrEmpty(s)).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-                var applicantStudent = await _studentService.GetStudentByIdAsync(result.StudentId);
-                var yearSec = applicantStudent?.Year > 0 && !string.IsNullOrWhiteSpace(result.Section)
+                var applicantStudent = authStudent;
+                var yearSec = applicantStudent.Year > 0 && !string.IsNullOrWhiteSpace(result.Section)
                     ? $"Year {applicantStudent.Year} - Section {result.Section}"
                     : (!string.IsNullOrWhiteSpace(result.Section) ? $"Section {result.Section}" : "");
 
-                var staffList = await _staffService.GetAllStaffAsync();
+                var staffList = await _staffService.GetAllStaffSummaryAsync();
                 var deptStaff = staffList.Where(s =>
                     s.IsActive &&
-                    s.StaffRole != "Event Coordinator" &&
+                    s.HasClassCoordinatorRole &&
                     s.Department != null &&
                     s.Department.Trim().ToLower() == targetDept &&
                     s.Section != null &&
                     normalizedInvolved.Contains(NormalizeSection(s.Section)) &&
+                    (result.IsGroupOd || applicantStudent.Year <= 0 || !s.Year.HasValue || s.Year.Value <= 0 || s.Year.Value == applicantStudent.Year) &&
                     !string.IsNullOrEmpty(s.Email)
                 ).ToList();
 
@@ -397,7 +403,7 @@ namespace OnlineOD.Controllers
                         var ecStaff = staffList.FirstOrDefault(s =>
                             s.StaffId == result.EventCoordinatorId.Value &&
                             s.IsActive &&
-                            s.StaffRole == "Event Coordinator");
+                            s.HasEventCoordinatorRole);
 
                         if (ecStaff != null && !string.IsNullOrEmpty(ecStaff.Email))
                         {
@@ -507,12 +513,12 @@ namespace OnlineOD.Controllers
                 return Unauthorized(new { message = "Invalid or missing staff authentication token." });
             }
 
-            var authStaff = await _staffService.GetStaffByIdAsync(authStaffId);
+            var authStaff = await _staffService.GetStaffAuthInfoAsync(authStaffId);
             if (authStaff == null || !authStaff.IsActive)
             {
                 return StatusCode(403, new { message = "Your staff account has been deactivated." });
             }
-            if (authStaff.StaffRole == "Event Coordinator")
+            if (!authStaff.HasClassCoordinatorRole)
             {
                 return StatusCode(403, new { message = "Event Coordinators cannot reject individual group members." });
             }
@@ -545,12 +551,12 @@ namespace OnlineOD.Controllers
                 return Unauthorized(new { message = "Invalid or missing staff authentication token." });
             }
 
-            var authStaff = await _staffService.GetStaffByIdAsync(authStaffId);
+            var authStaff = await _staffService.GetStaffAuthInfoAsync(authStaffId);
             if (authStaff == null || !authStaff.IsActive)
             {
                 return StatusCode(403, new { message = "Your staff account has been deactivated." });
             }
-            if (authStaff.StaffRole == "Event Coordinator")
+            if (!authStaff.HasClassCoordinatorRole)
             {
                 return StatusCode(403, new { message = "Event Coordinators cannot unreject individual group members." });
             }
@@ -624,16 +630,16 @@ namespace OnlineOD.Controllers
                 if (string.IsNullOrEmpty(staffIdClaim) || !int.TryParse(staffIdClaim, out var authStaffId) || authStaffId <= 0)
                     return Unauthorized(new { message = "Invalid or missing staff authentication token." });
 
-                var authStaff = await _staffService.GetStaffByIdAsync(authStaffId);
+                var authStaff = await _staffService.GetStaffAuthInfoAsync(authStaffId);
                 if (authStaff == null || !authStaff.IsActive)
                     return StatusCode(403, new { message = "Your staff account has been deactivated." });
 
-                if (authStaff.StaffRole == "Event Coordinator")
+                if (!authStaff.HasClassCoordinatorRole)
                     return StatusCode(403, new { message = "Event Coordinators cannot alter OD dates." });
 
-                var dept = (authStaff.Department ?? "").Trim().ToLower();
-                if ((existingOd.department ?? "").Trim().ToLower() != dept)
-                    return StatusCode(403, new { message = "You are not authorized to alter ODs outside of your department." });
+                var classOds = await _service.GetByDepartmentAsync(authStaff.Department ?? "", authStaff.Section, authStaff.Year);
+                if (!classOds.Any(x => x.OdId == odId))
+                    return StatusCode(403, new { message = "You are not authorized to alter ODs outside of your assigned class." });
 
                 editorName = authStaff.Name;
             }
@@ -792,40 +798,41 @@ namespace OnlineOD.Controllers
         }
 
         // GET /api/OdApply/{odId}/Certificates
-        // Returns every group member's certificate for this OD (one entry per
-        // register number who has uploaded so far).
+        // Returns every group member's certificate for this OD (scoped by role).
         [Authorize(Roles = "Student,Staff,HOD,Admin")]
         [HttpGet("{odId}/Certificates")]
         public async Task<IActionResult> GetCertificates(int odId)
         {
-            var certs = await _service.GetCertificatesForOdAsync(odId);
-            return Ok(certs);
-        }
-
-        // GET /api/OdApply/Analytics/{department}
-        // Event/participation/win-count summary + per-student breakdown for
-        // a department — shown on both the Staff and HOD dashboards.
-        [Authorize(Roles = "Staff,HOD,Admin")]
-        [HttpGet("Analytics/{department}")]
-        public async Task<IActionResult> GetAnalytics(string department)
-        {
-            if (string.IsNullOrWhiteSpace(department))
-                return BadRequest("department is required");
-
             if (User.IsInRole("Staff"))
             {
                 var staffIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
                 if (string.IsNullOrEmpty(staffIdClaim) || !int.TryParse(staffIdClaim, out var authStaffId) || authStaffId <= 0)
                     return Unauthorized(new { message = "Invalid or missing staff authentication token." });
 
-                var authStaff = await _staffService.GetStaffByIdAsync(authStaffId);
+                var authStaff = await _staffService.GetStaffAuthInfoAsync(authStaffId);
                 if (authStaff == null || !authStaff.IsActive)
                     return StatusCode(403, new { message = "Your staff account has been deactivated." });
 
-                if (authStaff.StaffRole == "Event Coordinator")
-                    return StatusCode(403, new { message = "Event Coordinators cannot alter OD dates." });
+                var od = await _service.GetOdApplyByIdAsync(odId);
+                if (od == null) return NotFound("OD request not found");
 
-                department = authStaff.Department ?? "";
+                var staffDept = (authStaff.Department ?? "").Trim().ToLower();
+                bool allowedViaEc = authStaff.HasEventCoordinatorRole
+                    && authStaff.CompetitionTypeId.HasValue
+                    && od.RequiresEventCoordinatorAck
+                    && od.CompetitionTypeId == authStaff.CompetitionTypeId.Value
+                    && (od.department ?? "").Trim().ToLower() == staffDept
+                    && !string.Equals(od.EventCoordinatorStatus, "Not Assigned", StringComparison.OrdinalIgnoreCase);
+
+                bool allowedViaClass = false;
+                if (authStaff.HasClassCoordinatorRole)
+                {
+                    var classOds = await _service.GetByDepartmentAsync(authStaff.Department ?? "", authStaff.Section, authStaff.Year);
+                    allowedViaClass = classOds.Any(x => x.OdId == odId);
+                }
+
+                if (!allowedViaEc && !allowedViaClass)
+                    return StatusCode(403, new { message = "You are not authorized to view certificates for this OD application." });
             }
             else if (User.IsInRole("HOD"))
             {
@@ -833,22 +840,116 @@ namespace OnlineOD.Controllers
                 if (string.IsNullOrEmpty(hodIdClaim) || !int.TryParse(hodIdClaim, out var authHodId) || authHodId <= 0)
                     return Unauthorized(new { message = "Invalid or missing HOD authentication token." });
 
-                var authHod = await _hodService.GetHodByIdAsync(authHodId);
+                var authHod = await _hodService.GetHodAuthInfoAsync(authHodId);
+                if (authHod == null || !authHod.IsActive)
+                    return StatusCode(403, new { message = "Your HOD account has been deactivated." });
+
+                var od = await _service.GetOdApplyByIdAsync(odId);
+                if (od == null) return NotFound("OD request not found");
+                if (!string.Equals((od.department ?? "").Trim(), (authHod.Department ?? "").Trim(), StringComparison.OrdinalIgnoreCase))
+                    return StatusCode(403, new { message = "You are not authorized to view certificates outside of your department." });
+            }
+
+            var certs = await _service.GetCertificatesForOdAsync(odId);
+            return Ok(certs);
+        }
+
+        // GET /api/OdApply/Analytics/{department}?mode=class|ec
+        // Event/participation/win-count summary + per-student breakdown:
+        // - HOD/Admin -> full department analytics
+        // - Class Coordinator -> strictly scoped to their Department + Year + Section
+        // - Event Coordinator (or mode=ec) -> strictly scoped to their Department + CompetitionTypeId
+        [Authorize(Roles = "Staff,HOD,Admin")]
+        [HttpGet("Analytics/{department}")]
+        public async Task<IActionResult> GetAnalytics(string department, [FromQuery] string? mode = null)
+        {
+            if (string.IsNullOrWhiteSpace(department))
+                return BadRequest("department is required");
+
+            string? section = null;
+            int? year = null;
+            int? competitionTypeId = null;
+
+            if (User.IsInRole("Staff"))
+            {
+                var staffIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                if (string.IsNullOrEmpty(staffIdClaim) || !int.TryParse(staffIdClaim, out var authStaffId) || authStaffId <= 0)
+                    return Unauthorized(new { message = "Invalid or missing staff authentication token." });
+
+                var authStaff = await _staffService.GetStaffAuthInfoAsync(authStaffId);
+                if (authStaff == null || !authStaff.IsActive)
+                    return StatusCode(403, new { message = "Your staff account has been deactivated." });
+
+                department = authStaff.Department ?? "";
+                bool wantEc = string.Equals(mode, "ec", StringComparison.OrdinalIgnoreCase);
+
+                if (wantEc || !authStaff.HasClassCoordinatorRole)
+                {
+                    if (!authStaff.HasEventCoordinatorRole || !authStaff.CompetitionTypeId.HasValue)
+                        return StatusCode(403, new { message = "You do not have an Event Coordinator competition assignment." });
+
+                    competitionTypeId = authStaff.CompetitionTypeId.Value;
+                }
+                else
+                {
+                    section = authStaff.Section;
+                    year = authStaff.Year;
+                }
+            }
+            else if (User.IsInRole("HOD"))
+            {
+                var hodIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                if (string.IsNullOrEmpty(hodIdClaim) || !int.TryParse(hodIdClaim, out var authHodId) || authHodId <= 0)
+                    return Unauthorized(new { message = "Invalid or missing HOD authentication token." });
+
+                var authHod = await _hodService.GetHodAuthInfoAsync(authHodId);
                 if (authHod == null || !authHod.IsActive)
                     return StatusCode(403, new { message = "HOD account not found or deactivated." });
 
                 department = authHod.Department ?? "";
             }
 
-            var data = await _service.GetAnalyticsAsync(department);
+            var data = await _service.GetAnalyticsAsync(department, section, year, competitionTypeId);
             return Ok(data);
         }
 
-        // GET /api/OdApply/ReportSearch
+        // GET /api/OdApply/EventCoordinatorAnalytics?academicYear=...&studentYear=...&section=...&eventName=...
+        // Rich analytics for Event Coordinators (and Dual-Role Coordination Acknowledgement view),
+        // strictly scoped on the server to the coordinator's Department + CompetitionTypeId.
+        [Authorize(Roles = "Staff")]
+        [HttpGet("EventCoordinatorAnalytics")]
+        public async Task<IActionResult> GetEventCoordinatorAnalytics(
+            [FromQuery] string? academicYear = null,
+            [FromQuery] int? studentYear = null,
+            [FromQuery] string? section = null,
+            [FromQuery] string? eventName = null)
+        {
+            var staffIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (string.IsNullOrEmpty(staffIdClaim) || !int.TryParse(staffIdClaim, out var authStaffId) || authStaffId <= 0)
+                return Unauthorized(new { message = "Invalid or missing staff authentication token." });
+
+            var authStaff = await _staffService.GetStaffAuthInfoAsync(authStaffId);
+            if (authStaff == null || !authStaff.IsActive)
+                return StatusCode(403, new { message = "Your staff account has been deactivated." });
+
+            if (!authStaff.HasEventCoordinatorRole || !authStaff.CompetitionTypeId.HasValue)
+                return StatusCode(403, new { message = "Only an assigned Event Coordinator can access competition analytics." });
+
+            try
+            {
+                var summary = await _service.GetEventCoordinatorAnalyticsAsync(authStaffId, academicYear, studentYear, section, eventName);
+                return Ok(summary);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                return StatusCode(403, new { message = ex.Message });
+            }
+        }
+
         // GET /api/OdApply/ReportSearch
         // Dedicated search & report endpoint for the Analytics 4th Box ("OD Student / Report Search").
-        // Enforces role-based data scoping: Staff are locked to their DB Department/Year/Section,
-        // HODs are locked to their DB Department, and Admins retain unrestricted search.
+        // Enforces role-based data scoping: Class Staff -> Dept/Year/Section; Event Coordinator (or mode=ec) -> Dept+CompetitionTypeId;
+        // HODs -> Dept; Admin -> unrestricted.
         [Authorize(Roles = "Staff,HOD,Admin")]
         [HttpGet("ReportSearch")]
         public async Task<IActionResult> ReportSearch(
@@ -864,25 +965,36 @@ namespace OnlineOD.Controllers
             [FromQuery] string? endDate = null,
             [FromQuery] int? year = null,
             [FromQuery] string? section = null,
-            [FromQuery] int? staffId = null)
+            [FromQuery] int? staffId = null,
+            [FromQuery] string? mode = null)
         {
+            int? competitionTypeId = null;
+
             if (User.IsInRole("Staff"))
             {
                 var staffIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
                 if (string.IsNullOrEmpty(staffIdClaim) || !int.TryParse(staffIdClaim, out var authStaffId) || authStaffId <= 0)
                     return Unauthorized(new { message = "Invalid or missing staff authentication token." });
 
-                var authStaff = await _staffService.GetStaffByIdAsync(authStaffId);
+                var authStaff = await _staffService.GetStaffAuthInfoAsync(authStaffId);
                 if (authStaff == null || !authStaff.IsActive)
                     return StatusCode(403, new { message = "Your staff account has been deactivated." });
 
-                if (authStaff.StaffRole == "Event Coordinator")
-                    return StatusCode(403, new { message = "Event Coordinators cannot alter OD dates." });
+                bool wantEc = string.Equals(mode, "ec", StringComparison.OrdinalIgnoreCase);
+                if (wantEc || !authStaff.HasClassCoordinatorRole)
+                {
+                    if (!authStaff.HasEventCoordinatorRole || !authStaff.CompetitionTypeId.HasValue)
+                        return StatusCode(403, new { message = "You do not have an Event Coordinator assignment." });
 
-                // Strictly enforce the staff member's actual assigned department, year, and section from DB
-                department = authStaff.Department;
-                year = authStaff.Year;
-                section = authStaff.Section;
+                    department = authStaff.Department;
+                    competitionTypeId = authStaff.CompetitionTypeId.Value;
+                }
+                else
+                {
+                    department = authStaff.Department;
+                    year = authStaff.Year;
+                    section = authStaff.Section;
+                }
             }
             else if (User.IsInRole("HOD"))
             {
@@ -890,16 +1002,15 @@ namespace OnlineOD.Controllers
                 if (string.IsNullOrEmpty(hodIdClaim) || !int.TryParse(hodIdClaim, out var authHodId) || authHodId <= 0)
                     return Unauthorized(new { message = "Invalid or missing HOD authentication token." });
 
-                var authHod = await _hodService.GetHodByIdAsync(authHodId);
+                var authHod = await _hodService.GetHodAuthInfoAsync(authHodId);
                 if (authHod == null || !authHod.IsActive)
                     return StatusCode(403, new { message = "HOD account not found or deactivated." });
 
-                // Strictly enforce HOD's department from DB
                 department = authHod.Department;
             }
 
             var results = await _service.SearchOdReportsAsync(
-                department, studentName, registerNumber, classYearSection, eventName, collegeName, odType, certification, startDate, endDate, year, section);
+                department, studentName, registerNumber, classYearSection, eventName, collegeName, odType, certification, startDate, endDate, year, section, competitionTypeId);
             return Ok(results);
         }
 
@@ -921,25 +1032,36 @@ namespace OnlineOD.Controllers
             [FromQuery] string? endDate = null,
             [FromQuery] int? year = null,
             [FromQuery] string? section = null,
-            [FromQuery] int? staffId = null)
+            [FromQuery] int? staffId = null,
+            [FromQuery] string? mode = null)
         {
+            int? competitionTypeId = null;
+
             if (User.IsInRole("Staff"))
             {
                 var staffIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
                 if (string.IsNullOrEmpty(staffIdClaim) || !int.TryParse(staffIdClaim, out var authStaffId) || authStaffId <= 0)
                     return Unauthorized(new { message = "Invalid or missing staff authentication token." });
 
-                var authStaff = await _staffService.GetStaffByIdAsync(authStaffId);
+                var authStaff = await _staffService.GetStaffAuthInfoAsync(authStaffId);
                 if (authStaff == null || !authStaff.IsActive)
                     return StatusCode(403, new { message = "Your staff account has been deactivated." });
 
-                if (authStaff.StaffRole == "Event Coordinator")
-                    return StatusCode(403, new { message = "Event Coordinators cannot alter OD dates." });
+                bool wantEc = string.Equals(mode, "ec", StringComparison.OrdinalIgnoreCase);
+                if (wantEc || !authStaff.HasClassCoordinatorRole)
+                {
+                    if (!authStaff.HasEventCoordinatorRole || !authStaff.CompetitionTypeId.HasValue)
+                        return StatusCode(403, new { message = "You do not have an Event Coordinator assignment." });
 
-                // Strictly enforce the staff member's actual assigned department, year, and section from DB
-                department = authStaff.Department;
-                year = authStaff.Year;
-                section = authStaff.Section;
+                    department = authStaff.Department;
+                    competitionTypeId = authStaff.CompetitionTypeId.Value;
+                }
+                else
+                {
+                    department = authStaff.Department;
+                    year = authStaff.Year;
+                    section = authStaff.Section;
+                }
             }
             else if (User.IsInRole("HOD"))
             {
@@ -947,16 +1069,15 @@ namespace OnlineOD.Controllers
                 if (string.IsNullOrEmpty(hodIdClaim) || !int.TryParse(hodIdClaim, out var authHodId) || authHodId <= 0)
                     return Unauthorized(new { message = "Invalid or missing HOD authentication token." });
 
-                var authHod = await _hodService.GetHodByIdAsync(authHodId);
+                var authHod = await _hodService.GetHodAuthInfoAsync(authHodId);
                 if (authHod == null || !authHod.IsActive)
                     return StatusCode(403, new { message = "HOD account not found or deactivated." });
 
-                // Strictly enforce HOD's department from DB
                 department = authHod.Department;
             }
 
             var excelBytes = await _service.GenerateOdReportExcelAsync(
-                department, studentName, registerNumber, classYearSection, eventName, collegeName, odType, certification, startDate, endDate, year, section);
+                department, studentName, registerNumber, classYearSection, eventName, collegeName, odType, certification, startDate, endDate, year, section, competitionTypeId);
 
             var deptSanitized = string.IsNullOrWhiteSpace(department) ? "All" : department.Trim().Replace(" ", "_");
             var fileName = $"OD_Report_{deptSanitized}_{DateTime.Now:yyyyMMdd_HHmmss}.xlsx";
@@ -964,12 +1085,11 @@ namespace OnlineOD.Controllers
             return File(excelBytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
         }
 
-        // PUT /api/OdApply/{odId}/VerifyCertificate?registerNumber=XXX
-        // Staff verifies ONE specific member's certificate — once verified,
-        // that student (and only that student) can no longer replace it.
+        // PUT /api/OdApply/{odId}/VerifyCertificate?registerNumber=XXX&mode=class|ec
+        // Staff (Class Coordinator for their class OR Event Coordinator for their assigned competition & dept) verifies a member's certificate.
         [Authorize(Roles = "Staff,HOD,Admin")]
         [HttpPut("{odId}/VerifyCertificate")]
-        public async Task<IActionResult> VerifyCertificate(int odId, [FromQuery] string registerNumber)
+        public async Task<IActionResult> VerifyCertificate(int odId, [FromQuery] string registerNumber, [FromQuery] string? mode = null)
         {
             if (string.IsNullOrWhiteSpace(registerNumber))
                 return BadRequest("registerNumber is required");
@@ -980,12 +1100,31 @@ namespace OnlineOD.Controllers
                 if (string.IsNullOrEmpty(staffIdClaim) || !int.TryParse(staffIdClaim, out var authStaffId) || authStaffId <= 0)
                     return Unauthorized(new { message = "Invalid or missing staff authentication token." });
 
-                var authStaff = await _staffService.GetStaffByIdAsync(authStaffId);
+                var authStaff = await _staffService.GetStaffAuthInfoAsync(authStaffId);
                 if (authStaff == null || !authStaff.IsActive)
                     return StatusCode(403, new { message = "Your staff account has been deactivated." });
 
-                if (authStaff.StaffRole == "Event Coordinator")
-                    return StatusCode(403, new { message = "Event Coordinators cannot alter OD dates." });
+                var od = await _service.GetOdApplyByIdAsync(odId);
+                if (od == null) return NotFound("OD request not found");
+
+                var staffDept = (authStaff.Department ?? "").Trim().ToLower();
+                bool allowedViaEc = authStaff.HasEventCoordinatorRole
+                    && authStaff.CompetitionTypeId.HasValue
+                    && od.RequiresEventCoordinatorAck
+                    && od.CompetitionTypeId == authStaff.CompetitionTypeId.Value
+                    && (od.department ?? "").Trim().ToLower() == staffDept
+                    && !string.Equals(od.EventCoordinatorStatus, "Not Assigned", StringComparison.OrdinalIgnoreCase);
+
+                bool allowedViaClass = false;
+                if (authStaff.HasClassCoordinatorRole)
+                {
+                    var classOds = await _service.GetByDepartmentAsync(authStaff.Department ?? "", authStaff.Section, authStaff.Year);
+                    allowedViaClass = classOds.Any(x => x.OdId == odId);
+                }
+
+                bool wantEc = string.Equals(mode, "ec", StringComparison.OrdinalIgnoreCase);
+                if ((wantEc && !allowedViaEc) || (!wantEc && !allowedViaClass && !allowedViaEc))
+                    return StatusCode(403, new { message = "You are not authorized to verify certificates for this OD application." });
             }
             else if (User.IsInRole("HOD"))
             {
@@ -993,9 +1132,14 @@ namespace OnlineOD.Controllers
                 if (string.IsNullOrEmpty(hodIdClaim) || !int.TryParse(hodIdClaim, out var authHodId) || authHodId <= 0)
                     return Unauthorized(new { message = "Invalid or missing HOD authentication token." });
 
-                var authHod = await _hodService.GetHodByIdAsync(authHodId);
+                var authHod = await _hodService.GetHodAuthInfoAsync(authHodId);
                 if (authHod == null || !authHod.IsActive)
                     return StatusCode(403, new { message = "Your HOD account has been deactivated." });
+
+                var od = await _service.GetOdApplyByIdAsync(odId);
+                if (od == null) return NotFound("OD request not found");
+                if (!string.Equals((od.department ?? "").Trim(), (authHod.Department ?? "").Trim(), StringComparison.OrdinalIgnoreCase))
+                    return StatusCode(403, new { message = "You are not authorized to verify certificates outside of your department." });
             }
 
             var cert = await _service.VerifyMemberCertificateAsync(odId, registerNumber.Trim());

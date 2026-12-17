@@ -71,5 +71,15 @@ namespace OnlineOD.Dtos
 
         public List<OdCertificate> Certificates { get; set; } = new();
         public List<MissingCertificateDto> MissingPreviousCertificates { get; set; } = new();
+        public List<GroupMemberSummaryDto> GroupMembers { get; set; } = new();
+    }
+
+    public class GroupMemberSummaryDto
+    {
+        public string RegisterNumber { get; set; } = string.Empty;
+        public string? Name { get; set; }
+        public string? Department { get; set; }
+        public string? Section { get; set; }
+        public int? Year { get; set; }
     }
 }

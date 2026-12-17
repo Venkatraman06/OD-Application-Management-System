@@ -240,7 +240,13 @@ const CollegeWorkingDays = (() => {
                             course: s.course || null,
                             year: s.year || null,
                             section: s.section || null,
-                            addedBy: s.addedBy || s.AddedBy || null
+                            addedBy: s.addedBy || s.AddedBy || s.updatedByName || s.createdByName || null,
+                            createdByRole: s.createdByRole || s.CreatedByRole || null,
+                            createdById: s.createdById ?? s.CreatedById ?? null,
+                            createdByName: s.createdByName || s.CreatedByName || null,
+                            updatedByRole: s.updatedByRole || s.UpdatedByRole || null,
+                            updatedById: s.updatedById ?? s.UpdatedById ?? null,
+                            updatedByName: s.updatedByName || s.UpdatedByName || null
                         });
                     }
                 });
@@ -258,7 +264,13 @@ const CollegeWorkingDays = (() => {
                             course: o.course || null,
                             year: o.year || null,
                             section: o.section || null,
-                            addedBy: o.addedBy || o.AddedBy || null
+                            addedBy: o.updatedByName || o.createdByName || o.addedBy || o.AddedBy || null,
+                            createdByRole: o.createdByRole || null,
+                            createdById: o.createdById ?? null,
+                            createdByName: o.createdByName || null,
+                            updatedByRole: o.updatedByRole || null,
+                            updatedById: o.updatedById ?? null,
+                            updatedByName: o.updatedByName || null
                         });
                     }
                 });

@@ -178,9 +178,24 @@ document.addEventListener('DOMContentLoaded', async () => {
             const res = await authFetch(`${API_BASE}/api/Hod/ApprovedByFaculty/${encodeURIComponent(dept)}?_=${Date.now()}`, { cache: 'no-store' });
             if (!res.ok) { console.error('Load ODs failed:', res.status); return; }
             allODs = await res.json();
+            deriveCertificatesFromODs();
             updateCounts(allODs);
             if (currentFilter !== 'certificates' && currentFilter !== 'analytics') applyFilter(currentFilter);
+            else if (currentFilter === 'certificates') renderCertificates(searchFilterCerts(allCerts));
         } catch (err) { console.error(err); showToast('error', 'Failed to load ODs'); }
+    }
+
+    function deriveCertificatesFromODs() {
+        const today = new Date(); today.setHours(0, 0, 0, 0);
+        allCerts = (allODs || []).filter(o => {
+            if (o.hodStatus !== 'Approved') return false;
+            const to = o.toDate ? new Date(o.toDate) : null;
+            if (!to || isNaN(to.getTime())) return false;
+            to.setHours(0, 0, 0, 0);
+            return to < today;
+        });
+        certsLoaded = true;
+        setEl('certificatesCount', allCerts.length);
     }
 
     // ── HOD Analytics — four-box department analytics with filters ──
@@ -1697,7 +1712,13 @@ document.addEventListener('DOMContentLoaded', async () => {
                                 course: s.course || null,
                                 year: s.year || null,
                                 section: s.section || null,
-                                addedBy: s.addedBy || s.AddedBy || 'Staff'
+                                addedBy: s.addedBy || s.AddedBy || s.updatedByName || s.createdByName || 'System',
+                                createdByRole: s.createdByRole || s.CreatedByRole || null,
+                                createdById: s.createdById ?? s.CreatedById ?? null,
+                                createdByName: s.createdByName || s.CreatedByName || null,
+                                updatedByRole: s.updatedByRole || s.UpdatedByRole || null,
+                                updatedById: s.updatedById ?? s.UpdatedById ?? null,
+                                updatedByName: s.updatedByName || s.UpdatedByName || null
                             });
                         }
                     });
@@ -2016,7 +2037,11 @@ document.addEventListener('DOMContentLoaded', async () => {
                             const sCourse = s.course || s.department || dept || 'Computer Science';
                             const sYearText = s.year ? `${s.year}${getOrdinal(s.year)} Year` : 'All Years';
                             const sSecText = s.section && s.section !== 'All' ? `Section ${s.section}` : 'All Sections';
-                            const addedByText = s.addedBy || 'Staff';
+                            const createdBy = s.createdByName || '';
+                            const updatedBy = s.updatedByName || s.addedBy || '';
+                            const addedByText = (updatedBy && createdBy && updatedBy !== createdBy)
+                                ? `${updatedBy} (Created by: ${createdBy})`
+                                : (updatedBy || createdBy || 'System');
                             const badgeCls = s.dayType === 'Holiday' ? 'cal-tt-holiday' : 'cal-tt-exam';
 
                             return `
@@ -2384,12 +2409,23 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const listEl = document.getElementById('dayDetailList');
         if (listEl) {
+            const creator = special?.createdByName || '';
+            const editor = special?.updatedByName || special?.addedBy || '';
+            let attrHtml = '';
+            if (special && (creator || editor)) {
+                const parts = [];
+                if (creator) parts.push(`<strong>Created by:</strong> ${escHtml(creator)}`);
+                if (editor && editor !== creator) parts.push(`<strong>Last edited by:</strong> ${escHtml(editor)}`);
+                else if (editor && !creator) parts.push(`<strong>Added/Edited by:</strong> ${escHtml(editor)}`);
+                attrHtml = `<div style="margin-top:6px;font-size:12px;opacity:0.85;">${parts.join(' &nbsp;|&nbsp; ')}</div>`;
+            }
+
             if (!covering.length) {
                 listEl.innerHTML = special
-                    ? `<div class="dd-empty">This date is marked as <strong>${escHtml(special.dayType)} (${escHtml(special.name || special.dayType)})</strong>.</div>`
+                    ? `<div class="dd-empty">This date is marked as <strong>${escHtml(special.dayType)} (${escHtml(special.name || special.dayType)})</strong>.${attrHtml}</div>`
                     : '<div class="dd-empty">No OD requests cover this date.</div>';
             } else {
-                listEl.innerHTML = covering.map(o => {
+                listEl.innerHTML = (attrHtml ? `<div class="dd-empty" style="margin-bottom:8px;">${attrHtml}</div>` : '') + covering.map(o => {
                     const event   = o.event ?? o.Event ?? 'OD';
                     const student = o.studentName ?? o.StudentName ?? '';
                     const reg     = o.registerNumber ?? o.RegisterNumber ?? '';
@@ -2708,7 +2744,25 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (ok) await updateStatus(odId, 'Rejected');
     };
 
+    const hodPendingActions = new Set();
     async function updateStatus(odId, status) {
+        if (hodPendingActions.has(odId)) return;
+        hodPendingActions.add(odId);
+
+        const cardEl = document.querySelector(`.request-card[data-odid="${odId}"]`);
+        const actionBtns = cardEl ? [...cardEl.querySelectorAll('.btn-approve, .btn-reject')] : [];
+        const origHtml = actionBtns.map(b => b.innerHTML);
+        actionBtns.forEach(b => {
+            b.disabled = true;
+            b.classList.add('is-loading');
+        });
+        const clickedBtn = actionBtns.find(b =>
+            status === 'Approved' ? b.classList.contains('btn-approve') : b.classList.contains('btn-reject')
+        );
+        if (clickedBtn) {
+            clickedBtn.innerHTML = `<span class="btn-spinner"></span> ${status === 'Approved' ? 'Approving...' : 'Rejecting...'}`;
+        }
+
         try {
             const res = await authFetch(`${API_BASE}/api/Hod/FinalApprove/${odId}?status=${status}`, {
                 method: 'PUT', headers: { 'Content-Type': 'application/json' }
@@ -2717,6 +2771,15 @@ document.addEventListener('DOMContentLoaded', async () => {
                 showToast('success', `OD ${status.toLowerCase()} by HOD!`);
                 if (odsById[odId]) {
                     odsById[odId].hodStatus = status;
+                }
+                const targetOd = (allODs || []).find(o => o.odId === odId);
+                if (targetOd) {
+                    targetOd.hodStatus = status;
+                }
+                deriveCertificatesFromODs();
+                updateCounts(allODs);
+                if (currentFilter !== 'certificates' && currentFilter !== 'analytics') {
+                    applyFilter(currentFilter);
                 }
                 if (odDetailOverlay?.classList.contains('active')) {
                     const hodBadge = document.getElementById('odDetailHodStatus');
@@ -2730,12 +2793,33 @@ document.addEventListener('DOMContentLoaded', async () => {
                     if (overlay) {
                         overlay.style.display = 'flex';
                         document.getElementById('successClose')?.addEventListener('click', () => {
-                            overlay.style.display = 'none'; loadODs();
+                            overlay.style.display = 'none';
                         }, { once: true });
-                    } else loadODs();
-                } else loadODs();
-            } else showToast('error', 'Failed to update');
-        } catch (err) { console.error(err); showToast('error', 'Network error'); }
+                    }
+                }
+            } else {
+                const errData = await res.json().catch(() => null);
+                showToast('error', errData?.message || 'Failed to update');
+                actionBtns.forEach((b, idx) => {
+                    b.disabled = false;
+                    b.classList.remove('is-loading');
+                    b.innerHTML = origHtml[idx];
+                });
+                if (res.status === 409) {
+                    loadODs();
+                }
+            }
+        } catch (err) {
+            console.error(err);
+            showToast('error', 'Network error');
+            actionBtns.forEach((b, idx) => {
+                b.disabled = false;
+                b.classList.remove('is-loading');
+                b.innerHTML = origHtml[idx];
+            });
+        } finally {
+            hodPendingActions.delete(odId);
+        }
     }
 
     window.toggleMemberMenuHod = (btn, odId, reg) => {
@@ -2868,8 +2952,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     loadODs();
-    // Load certificate badge count in background so it's ready before the tab is clicked
-    loadCertificates();
     loadStudentLookup();
     initReportSearch();
 });

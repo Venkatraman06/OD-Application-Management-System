@@ -46,6 +46,8 @@ namespace OnlineOD.Controllers
                 isActive = s.IsActive,
                 signatureUrl = s.DigitalSignature,
                 staffRole = s.StaffRole,
+                isClassCoordinator = s.HasClassCoordinatorRole,
+                isEventCoordinator = s.HasEventCoordinatorRole,
                 competitionTypeId = s.CompetitionTypeId,
                 competitionTypeName = compTypeName ?? s.CompetitionType?.Name
             };
@@ -114,9 +116,26 @@ namespace OnlineOD.Controllers
                     staff.Year = null;
                     compTypeName = compType.Name;
                 }
+                else if (role == "Class & Event Coordinator")
+                {
+                    if (string.IsNullOrWhiteSpace(staff.Section))
+                        return BadRequest(new { message = "Section is required when Class Coordinator role is assigned." });
+                    if (!staff.Year.HasValue || staff.Year.Value <= 0)
+                        return BadRequest(new { message = "Year is required when Class Coordinator role is assigned." });
+                    if (!staff.CompetitionTypeId.HasValue || staff.CompetitionTypeId.Value <= 0)
+                        return BadRequest(new { message = "Competition Type is required when Event Coordinator role is assigned." });
+
+                    var compType = await _staffService.GetCompetitionTypeByIdAsync(staff.CompetitionTypeId.Value);
+                    if (compType == null)
+                        return BadRequest(new { message = "Selected competition type was not found." });
+
+                    staff.StaffRole = "Class & Event Coordinator";
+                    staff.Section = staff.Section.Trim();
+                    compTypeName = compType.Name;
+                }
                 else
                 {
-                    return BadRequest(new { message = "Role must be either 'Class Coordinator' or 'Event Coordinator'." });
+                    return BadRequest(new { message = "Role must be 'Class Coordinator', 'Event Coordinator', or 'Class & Event Coordinator'." });
                 }
             }
 
@@ -203,9 +222,27 @@ namespace OnlineOD.Controllers
                         resolvedCompetitionTypeId = compType.Id;
                         compTypeName = compType.Name;
                     }
+                    else if (targetRole == "Class & Event Coordinator")
+                    {
+                        if (string.IsNullOrWhiteSpace(dto.Section))
+                            return BadRequest(new { message = "Section is required when Class Coordinator role is assigned." });
+                        if (!dto.Year.HasValue || dto.Year.Value <= 0)
+                            return BadRequest(new { message = "Year is required when Class Coordinator role is assigned." });
+                        if (!dto.CompetitionTypeId.HasValue || dto.CompetitionTypeId.Value <= 0)
+                            return BadRequest(new { message = "Competition Type is required when Event Coordinator role is assigned." });
+
+                        var compType = await _staffService.GetCompetitionTypeByIdAsync(dto.CompetitionTypeId.Value);
+                        if (compType == null)
+                            return BadRequest(new { message = "Selected competition type was not found." });
+
+                        resolvedSection = dto.Section.Trim();
+                        resolvedYear = dto.Year;
+                        resolvedCompetitionTypeId = compType.Id;
+                        compTypeName = compType.Name;
+                    }
                     else
                     {
-                        return BadRequest(new { message = "Role must be either 'Class Coordinator' or 'Event Coordinator'." });
+                        return BadRequest(new { message = "Role must be 'Class Coordinator', 'Event Coordinator', or 'Class & Event Coordinator'." });
                     }
                 }
 
@@ -259,7 +296,7 @@ namespace OnlineOD.Controllers
             var sec = (section ?? "").Trim().ToLower();
 
             var eligibleClassStaff = allStaff
-                .Where(s => s.IsActive && s.StaffRole != "Event Coordinator")
+                .Where(s => s.IsActive && s.HasClassCoordinatorRole)
                 .ToList();
 
             var match = eligibleClassStaff.FirstOrDefault(s =>
@@ -349,6 +386,8 @@ namespace OnlineOD.Controllers
                 year = staff.Year,
                 category = staff.Category ?? "UG",
                 staffRole = staff.StaffRole,
+                isClassCoordinator = staff.HasClassCoordinatorRole,
+                isEventCoordinator = staff.HasEventCoordinatorRole,
                 competitionTypeId = staff.CompetitionTypeId,
                 competitionTypeName = staff.CompetitionType?.Name,
                 token = token
@@ -356,13 +395,11 @@ namespace OnlineOD.Controllers
         }
 
         // GET /api/Faculty/PendingODs/{department}?section=B
-        // The optional section filter restricts results to only the OD
-        // requests from students in that exact class section — this is what
-        // makes a Section-B student's request visible only to Section-B
-        // staff instead of every staff member in the department.
+        // Strictly enforces Department, Section, AND Year for Class Coordinators.
+        // Pure Event Coordinators (no Class Coordinator role) fall back to their EC competition ODs.
         [Authorize(Roles = "Staff,Admin")]
         [HttpGet("PendingODs/{department}")]
-        public async Task<IActionResult> GetPendingODs(string department, [FromQuery] string? section = null)
+        public async Task<IActionResult> GetPendingODs(string department, [FromQuery] string? section = null, [FromQuery] int? year = null)
         {
             Staff? authStaff = null;
             if (User.IsInRole("Staff"))
@@ -371,18 +408,48 @@ namespace OnlineOD.Controllers
                 if (string.IsNullOrEmpty(staffIdClaim) || !int.TryParse(staffIdClaim, out var authStaffId) || authStaffId <= 0)
                     return Unauthorized(new { message = "Invalid or missing staff authentication token." });
 
-                authStaff = await _staffService.GetStaffByIdAsync(authStaffId);
+                authStaff = await _staffService.GetStaffAuthInfoAsync(authStaffId);
                 if (authStaff == null || !authStaff.IsActive)
                     return StatusCode(403, new { message = "Your staff account has been deactivated." });
 
-                // Strictly enforce staff member's actual assigned department and section
                 department = authStaff.Department ?? "";
                 section = authStaff.Section;
+                year = authStaff.Year;
             }
 
-            var ods = (authStaff != null && authStaff.StaffRole == "Event Coordinator")
-                ? await _odService.GetForEventCoordinatorAsync(authStaff.StaffId)
-                : await _odService.GetByDepartmentAsync(department, section);
+            List<OdApply> ods;
+            if (authStaff != null && !authStaff.HasClassCoordinatorRole && authStaff.HasEventCoordinatorRole)
+            {
+                ods = await _odService.GetForEventCoordinatorAsync(authStaff.StaffId);
+            }
+            else
+            {
+                ods = await _odService.GetByDepartmentAsync(department, section, year);
+            }
+
+            var withCerts = await _odService.AttachCertificatesAsync(ods);
+            return Ok(withCerts);
+        }
+
+        // GET /api/Faculty/EventCoordinatorODs
+        // Dedicated endpoint for Event Coordinator (and Dual-Role Coordination Acknowledgement) view.
+        // Strictly returns only competition ODs matching the coordinator's Department + CompetitionTypeId.
+        [Authorize(Roles = "Staff")]
+        [HttpGet("EventCoordinatorODs")]
+        public async Task<IActionResult> GetEventCoordinatorODs()
+        {
+            var staffIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (string.IsNullOrEmpty(staffIdClaim) || !int.TryParse(staffIdClaim, out var authStaffId) || authStaffId <= 0)
+                return Unauthorized(new { message = "Invalid or missing staff authentication token." });
+
+            var authStaff = await _staffService.GetStaffAuthInfoAsync(authStaffId);
+            if (authStaff == null || !authStaff.IsActive)
+                return StatusCode(403, new { message = "Your staff account has been deactivated." });
+
+            if (!authStaff.HasEventCoordinatorRole)
+                return StatusCode(403, new { message = "You do not have an Event Coordinator assignment." });
+
+            var ods = await _odService.GetForEventCoordinatorAsync(authStaff.StaffId);
             var withCerts = await _odService.AttachCertificatesAsync(ods);
             return Ok(withCerts);
         }
@@ -401,11 +468,11 @@ namespace OnlineOD.Controllers
             if (string.IsNullOrEmpty(staffIdClaim) || !int.TryParse(staffIdClaim, out var authStaffId) || authStaffId <= 0)
                 return Unauthorized(new { message = "Invalid or missing staff authentication token." });
 
-            var authStaff = await _staffService.GetStaffByIdAsync(authStaffId);
+            var authStaff = await _staffService.GetStaffAuthInfoAsync(authStaffId);
             if (authStaff == null || !authStaff.IsActive)
                 return StatusCode(403, new { message = "Your staff account has been deactivated." });
 
-            if (authStaff.StaffRole != "Event Coordinator")
+            if (!authStaff.HasEventCoordinatorRole)
                 return StatusCode(403, new { message = "Only an Event Coordinator can acknowledge competition OD applications." });
 
             var ackResult = await _odService.AcknowledgeByEventCoordinatorAsync(odId, authStaffId, req?.Status ?? "", req?.Remarks);
@@ -425,14 +492,16 @@ namespace OnlineOD.Controllers
                 var targetDept = (od.department ?? "").Trim().ToLower();
                 var normalizedInvolved = involvedSections.Select(NormalizeSection).Where(s => !string.IsNullOrEmpty(s)).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-                var allStaff = await _staffService.GetAllStaffAsync();
+                var dto = (await _odService.AttachCertificatesAsync(new List<OdApply> { od })).FirstOrDefault();
+                var allStaff = await _staffService.GetAllStaffSummaryAsync();
                 var matchingClassStaff = allStaff.Where(s =>
                     s.IsActive &&
-                    s.StaffRole != "Event Coordinator" &&
+                    s.HasClassCoordinatorRole &&
                     s.Department != null &&
                     s.Department.Trim().ToLower() == targetDept &&
                     !string.IsNullOrEmpty(s.Email) &&
-                    (normalizedInvolved.Count == 0 || (s.Section != null && normalizedInvolved.Contains(NormalizeSection(s.Section))))
+                    (normalizedInvolved.Count == 0 || (s.Section != null && normalizedInvolved.Contains(NormalizeSection(s.Section)))) &&
+                    (od.IsGroupOd || !dto?.Year.HasValue == true || !s.Year.HasValue || s.Year.Value <= 0 || s.Year.Value == dto!.Year!.Value)
                 ).ToList();
 
                 if (matchingClassStaff.Count == 0)
@@ -442,7 +511,6 @@ namespace OnlineOD.Controllers
                 }
                 else
                 {
-                    var dto = (await _odService.AttachCertificatesAsync(new List<OdApply> { od })).FirstOrDefault();
                     var yearSec = dto?.Year.HasValue == true && !string.IsNullOrWhiteSpace(od.Section)
                         ? $"Year {dto.Year} - Section {od.Section}"
                         : (!string.IsNullOrWhiteSpace(od.Section) ? $"Section {od.Section}" : "");
@@ -522,11 +590,11 @@ namespace OnlineOD.Controllers
             }
 
             // Per-request active check — blocks deactivated Staff who still hold a valid JWT
-            var authStaff = await _staffService.GetStaffByIdAsync(authStaffId);
+            var authStaff = await _staffService.GetStaffAuthInfoAsync(authStaffId);
             if (authStaff == null || !authStaff.IsActive)
                 return StatusCode(403, new { message = "Your staff account has been deactivated." });
 
-            if (authStaff.StaffRole == "Event Coordinator")
+            if (!authStaff.HasClassCoordinatorRole)
                 return StatusCode(403, new { message = "Event Coordinators cannot approve or reject Class Staff OD decisions. Use Event Coordinator acknowledgement instead." });
 
             // Block approve/reject once the OD is already ongoing (today falls
@@ -580,7 +648,7 @@ namespace OnlineOD.Controllers
             {
                 try
                 {
-                    var hods = await _hodService.GetAllHodAsync();
+                    var hods = await _hodService.GetAllHodSummaryAsync();
                     var hod = hods.FirstOrDefault(h =>
                         h.Department != null &&
                         h.Department.Trim().ToLower() == (od.department ?? "").Trim().ToLower());

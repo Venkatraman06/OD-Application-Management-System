@@ -21,13 +21,48 @@ namespace OnlineOD.Service
         // this will get all the hod details from my database
         public async Task<List<Hod>> GetAllHodAsync()
         {
-            return await _context.Hods.ToListAsync();
+            return await _context.Hods.AsNoTracking().ToListAsync();
+        }
+
+        public async Task<List<Hod>> GetAllHodSummaryAsync()
+        {
+            return await _context.Hods
+                .AsNoTracking()
+                .Select(h => new Hod
+                {
+                    HodId = h.HodId,
+                    Name = h.Name,
+                    RollNumber = h.RollNumber,
+                    Department = h.Department,
+                    Email = h.Email,
+                    Category = h.Category,
+                    IsActive = h.IsActive
+                })
+                .ToListAsync();
         }
 
         // this will get the hod details by id from my database
-        public async Task<Hod> GetHodByIdAsync(int id)
+        public async Task<Hod?> GetHodByIdAsync(int id)
         {
-            return await _context.Hods.FindAsync(id);
+            return await _context.Hods.AsNoTracking().FirstOrDefaultAsync(h => h.HodId == id);
+        }
+
+        public async Task<Hod?> GetHodAuthInfoAsync(int id)
+        {
+            return await _context.Hods
+                .AsNoTracking()
+                .Where(h => h.HodId == id)
+                .Select(h => new Hod
+                {
+                    HodId = h.HodId,
+                    Name = h.Name,
+                    RollNumber = h.RollNumber,
+                    Department = h.Department,
+                    Email = h.Email,
+                    Category = h.Category,
+                    IsActive = h.IsActive
+                })
+                .FirstOrDefaultAsync();
         }
 
         // this will add the hod details to my database
@@ -80,7 +115,20 @@ namespace OnlineOD.Service
                 return null;
 
             var hod = await _context.Hods
-                .FirstOrDefaultAsync(h => h.Name == username);
+                .AsNoTracking()
+                .Where(h => h.Name == username)
+                .Select(h => new Hod
+                {
+                    HodId = h.HodId,
+                    Name = h.Name,
+                    RollNumber = h.RollNumber,
+                    Department = h.Department,
+                    Password = h.Password,
+                    Email = h.Email,
+                    Category = h.Category,
+                    IsActive = h.IsActive
+                })
+                .FirstOrDefaultAsync();
 
             if (hod == null || string.IsNullOrEmpty(hod.Password))
                 return null;
@@ -119,8 +167,12 @@ namespace OnlineOD.Service
             {
                 if (needsRehash)
                 {
-                    hod.Password = _passwordHasher.HashPassword(hod, password);
-                    await _context.SaveChangesAsync();
+                    var tracked = await _context.Hods.FindAsync(hod.HodId);
+                    if (tracked != null)
+                    {
+                        tracked.Password = _passwordHasher.HashPassword(tracked, password);
+                        await _context.SaveChangesAsync();
+                    }
                 }
                 return hod;
             }

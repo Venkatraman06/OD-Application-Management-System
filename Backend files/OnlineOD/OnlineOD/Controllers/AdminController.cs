@@ -284,17 +284,21 @@ namespace OnlineOD.Controllers
         public async Task<IActionResult> GetOdRequests()
         {
             var ods = await _context.OdApplies
+                .AsNoTracking()
                 .OrderByDescending(o => o.AppliedDate)
                 .ToListAsync();
 
-            var studentRegs = ods
-                .Select(o => (o.registerNumber ?? "").Trim().ToLower())
-                .Where(r => !string.IsNullOrEmpty(r))
-                .Distinct()
-                .ToList();
-
+            var studentIds = ods.Select(o => o.StudentId).Where(id => id > 0).Distinct().ToList();
             var studentList = await _context.Students
-                .Where(s => studentRegs.Contains((s.RegisterNumber ?? "").ToLower()))
+                .AsNoTracking()
+                .Select(s => new Student
+                {
+                    StudentId = s.StudentId,
+                    RegisterNumber = s.RegisterNumber,
+                    Section = s.Section,
+                    Year = s.Year,
+                    semester = s.semester
+                })
                 .ToListAsync();
 
             var students = new Dictionary<string, Student>();
@@ -307,11 +311,13 @@ namespace OnlineOD.Controllers
                 }
             }
 
-            var odIds = ods.Select(o => o.OdId).ToList();
             var certs = await _context.OdCertificates
-                .Where(c => odIds.Contains(c.OdId))
+                .AsNoTracking()
+                .Select(c => new { c.OdId, c.WinningStatus })
                 .ToListAsync();
-            var certsByOd = certs.GroupBy(c => c.OdId).ToDictionary(g => g.Key, g => g.ToList());
+            var certsByOd = certs
+                .GroupBy(c => c.OdId)
+                .ToDictionary(g => g.Key, g => g.ToList());
 
             var result = ods.Select(o =>
             {
@@ -383,14 +389,27 @@ namespace OnlineOD.Controllers
             var today = DateTime.Today;
 
             var allOds = await _context.OdApplies
+                .AsNoTracking()
                 .OrderByDescending(o => o.AppliedDate)
                 .ToListAsync();
 
             var allCerts = await _context.OdCertificates
+                .AsNoTracking()
                 .OrderByDescending(c => c.UploadedDate)
                 .ToListAsync();
 
-            var studentList = await _context.Students.ToListAsync();
+            var studentList = await _context.Students
+                .AsNoTracking()
+                .Select(s => new Student
+                {
+                    StudentId = s.StudentId,
+                    Name = s.Name,
+                    RegisterNumber = s.RegisterNumber,
+                    Department = s.Department,
+                    Section = s.Section,
+                    Year = s.Year
+                })
+                .ToListAsync();
             var studentsByReg = studentList
                 .Where(s => !string.IsNullOrEmpty(s.RegisterNumber))
                 .GroupBy(s => s.RegisterNumber.Trim().ToLower())

@@ -18,7 +18,7 @@ namespace OnlineOD.Service
         // Get all OD applications
         public async Task<List<OdApply>> GetAllOdApplyAsync()
         {
-            return await _context.OdApplies.ToListAsync();
+            return await _context.OdApplies.AsNoTracking().ToListAsync();
         }
 
         // Get OD application by ID
@@ -31,6 +31,7 @@ namespace OnlineOD.Service
         public async Task<List<OdApply>> GetByStudentIdAsync(int studentId)
         {
             return await _context.OdApplies
+                .AsNoTracking()
                 .Where(o => o.StudentId == studentId)
                 .OrderByDescending(o => o.AppliedDate)
                 .ToListAsync();
@@ -44,45 +45,75 @@ namespace OnlineOD.Service
         //   Section of whichever student originally created the group. This
         //   is what makes a mixed Section-A + Section-B group visible to
         //   BOTH class staffs instead of only the applicant's own staff.
-        public async Task<List<OdApply>> GetByDepartmentAsync(string department, string? section = null)
+        public async Task<List<OdApply>> GetByDepartmentAsync(string department, string? section = null, int? year = null)
         {
-            // Returns every OD for this department regardless of status —
-            // the frontend tabs (Pending / No Action / Accepted / Rejected)
-            // split them client-side using facultyStatus + isOngoing. Only
-            // filtering by FacultyStatus == "Pending" here would make an OD
-            // vanish from every tab the instant it's approved or rejected,
-            // since it would never come back from this endpoint again.
-            var deptOds = await _context.OdApplies
-                .Where(o => o.department == department)
+            var targetDept = (department ?? "").Trim().ToLower();
+            var targetSection = (section ?? "").Trim().ToLower();
+
+            var ods = await _context.OdApplies
+                .AsNoTracking()
+                .Where(o => ((o.department ?? "").Trim().ToLower() == targetDept) || o.IsGroupOd)
                 .OrderByDescending(o => o.AppliedDate)
                 .ToListAsync();
 
-            if (string.IsNullOrWhiteSpace(section))
-                return deptOds;
+            var classStudents = await _context.Students
+                .AsNoTracking()
+                .Where(s => (s.Department ?? "").Trim().ToLower() == targetDept)
+                .Select(s => new
+                {
+                    s.StudentId,
+                    RegisterNumber = (s.RegisterNumber ?? "").Trim().ToLower(),
+                    Section = (s.Section ?? "").Trim().ToLower(),
+                    s.Year
+                })
+                .ToListAsync();
 
-            var target = section.Trim().ToLower();
+            var matchingStudentIds = classStudents
+                .Where(s =>
+                    (string.IsNullOrEmpty(targetSection) || s.Section == targetSection) &&
+                    (!year.HasValue || year.Value <= 0 || s.Year == year.Value))
+                .Select(s => s.StudentId)
+                .ToHashSet();
 
-            var allRegNumbers = deptOds
-                .Where(o => o.IsGroupOd)
-                .SelectMany(o => ParseList(o.RegisterNumbers))
-                .Select(r => r.ToLower())
-                .Distinct()
-                .ToList();
+            var matchingRegs = classStudents
+                .Where(s =>
+                    (string.IsNullOrEmpty(targetSection) || s.Section == targetSection) &&
+                    (!year.HasValue || year.Value <= 0 || s.Year == year.Value) &&
+                    !string.IsNullOrEmpty(s.RegisterNumber))
+                .Select(s => s.RegisterNumber)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-            var studentSections = allRegNumbers.Count == 0
-                ? new Dictionary<string, string>()
-                : await _context.Students
-                    .Where(s => allRegNumbers.Contains(s.RegisterNumber.ToLower()))
-                    .ToDictionaryAsync(s => s.RegisterNumber.ToLower(), s => s.Section ?? "");
+            var allRegToYear = classStudents
+                .Where(s => !string.IsNullOrEmpty(s.RegisterNumber))
+                .GroupBy(s => s.RegisterNumber)
+                .ToDictionary(g => g.Key, g => g.First().Year, StringComparer.OrdinalIgnoreCase);
 
-            return deptOds.Where(o =>
+            return ods.Where(o =>
             {
+                var odDept = (o.department ?? "").Trim().ToLower();
                 if (!o.IsGroupOd)
-                    return o.Section != null && o.Section.Trim().ToLower() == target;
+                {
+                    if (odDept != targetDept) return false;
+                    if (matchingStudentIds.Contains(o.StudentId)) return true;
+                    var reg = (o.registerNumber ?? "").Trim().ToLower();
+                    if (!string.IsNullOrEmpty(reg) && matchingRegs.Contains(reg)) return true;
+                    if ((!year.HasValue || year.Value <= 0) &&
+                        (string.IsNullOrEmpty(targetSection) || (o.Section ?? "").Trim().ToLower() == targetSection))
+                        return !allRegToYear.ContainsKey(reg); // fallback only if student row missing
+                    return false;
+                }
 
-                return ParseList(o.RegisterNumbers).Any(reg =>
-                    studentSections.TryGetValue(reg.ToLower(), out var sec) &&
-                    sec.Trim().ToLower() == target);
+                var applicantReg = (o.registerNumber ?? "").Trim().ToLower();
+                if (odDept == targetDept && (matchingStudentIds.Contains(o.StudentId) || (!string.IsNullOrEmpty(applicantReg) && matchingRegs.Contains(applicantReg))))
+                    return true;
+
+                if (!string.IsNullOrWhiteSpace(o.RegisterNumbers))
+                {
+                    var members = ParseList(o.RegisterNumbers);
+                    if (members.Any(m => matchingRegs.Contains(m.ToLower())))
+                        return true;
+                }
+                return false;
             }).ToList();
         }
 
@@ -135,55 +166,122 @@ namespace OnlineOD.Service
             return sections.ToList();
         }
 
-        // Analytics report — every uploaded certificate in this department,
-        // joined with its OD (for event/dates) and the student record (for
-        // name/section), then bucketed into win-status counts and an
-        // event-wise participation count for the charts, plus the full
-        // per-student breakdown table.
-        public async Task<AnalyticsSummaryDto> GetAnalyticsAsync(string department)
+        // Analytics report — supports department (HOD), class (Dept+Year+Section for Class Staff),
+        // and competition type (Dept+CompetitionTypeId for Event Coordinator).
+        public async Task<AnalyticsSummaryDto> GetAnalyticsAsync(string department, string? section = null, int? year = null, int? competitionTypeId = null)
         {
-            var deptLower = department.Trim().ToLower();
+            var deptLower = (department ?? "").Trim().ToLower();
+            var secLower = (section ?? "").Trim().ToLower();
 
-            // Every OD application on file for the department, regardless of
-            // status — used for TotalOdApplications and for the per-company
-            // OD counts (how many students went, whether or not they later
-            // submitted a certificate).
-            var allDeptOds = await _context.OdApplies
-                .Where(o => o.department != null && o.department.Trim().ToLower() == deptLower)
+            var odQuery = _context.OdApplies
+                .AsNoTracking()
+                .Where(o => o.department != null && o.department.Trim().ToLower() == deptLower);
+
+            if (competitionTypeId.HasValue)
+            {
+                odQuery = odQuery.Where(o => o.RequiresEventCoordinatorAck
+                    && o.CompetitionTypeId == competitionTypeId.Value
+                    && o.EventCoordinatorStatus != null
+                    && o.EventCoordinatorStatus != "Not Assigned");
+            }
+
+            var allDeptOds = await odQuery
+                .Select(o => new
+                {
+                    o.OdId,
+                    o.StudentId,
+                    o.StudentName,
+                    o.registerNumber,
+                    o.Section,
+                    o.Event,
+                    o.CollegeIndustry,
+                    o.FromDate,
+                    o.ToDate,
+                    o.IsGroupOd,
+                    o.RegisterNumbers
+                })
                 .ToListAsync();
 
-            var joined = await (
-                from c in _context.OdCertificates
-                join o in _context.OdApplies on c.OdId equals o.OdId
-                where o.department != null
-                      && o.department.Trim().ToLower() == deptLower
-                      && !string.IsNullOrEmpty(c.CertificatePhotoUrl)
-                select new { c, o }
-            ).ToListAsync();
+            var deptStudents = await _context.Students
+                .AsNoTracking()
+                .Where(s => s.Department != null && s.Department.Trim().ToLower() == deptLower)
+                .Select(s => new { s.StudentId, s.Name, s.RegisterNumber, s.Section, s.Year })
+                .ToListAsync();
 
-            var regNumbers = joined.Select(x => x.c.RegisterNumber.ToLower()).Distinct().ToList();
-            var studentInfo = regNumbers.Count == 0
-                ? new Dictionary<string, (string Name, string Section)>()
-                : (await _context.Students
-                    .Where(s => regNumbers.Contains(s.RegisterNumber.ToLower()))
+            var studentByReg = deptStudents
+                .Where(s => !string.IsNullOrWhiteSpace(s.RegisterNumber))
+                .GroupBy(s => s.RegisterNumber!.Trim().ToLower())
+                .ToDictionary(g => g.Key, g => g.First());
+            var studentById = deptStudents.ToDictionary(s => s.StudentId);
+
+            // If scoped by year and/or section, filter ODs & certificates strictly
+            bool scopeClass = !string.IsNullOrEmpty(secLower) || (year.HasValue && year.Value > 0);
+            var matchingRegs = deptStudents
+                .Where(s => (string.IsNullOrEmpty(secLower) || (s.Section ?? "").Trim().ToLower() == secLower)
+                         && (!year.HasValue || year.Value <= 0 || s.Year == year.Value))
+                .Select(s => (s.RegisterNumber ?? "").Trim().ToLower())
+                .Where(r => !string.IsNullOrEmpty(r))
+                .ToHashSet();
+
+            if (scopeClass)
+            {
+                allDeptOds = allDeptOds.Where(o =>
+                {
+                    var appReg = (o.registerNumber ?? "").Trim().ToLower();
+                    if (matchingRegs.Contains(appReg)) return true;
+                    if (o.IsGroupOd && !string.IsNullOrWhiteSpace(o.RegisterNumbers))
+                        return ParseList(o.RegisterNumbers).Any(m => matchingRegs.Contains(m.ToLower()));
+                    return false;
+                }).ToList();
+            }
+
+            var odMap = allDeptOds.ToDictionary(o => o.OdId);
+
+            var certsQuery = _context.OdCertificates
+                .AsNoTracking()
+                .Where(c => !string.IsNullOrEmpty(c.CertificatePhotoUrl));
+
+            if (odMap.Count > 0 && odMap.Count <= 50)
+            {
+                var odIds = odMap.Keys.ToList();
+                certsQuery = certsQuery.Where(c => odIds.Contains(c.OdId));
+            }
+
+            var certs = odMap.Count == 0
+                ? new List<OdCertificate>()
+                : (await certsQuery
+                    .Select(c => new OdCertificate
+                    {
+                        OdId = c.OdId,
+                        RegisterNumber = c.RegisterNumber ?? "",
+                        WinningStatus = c.WinningStatus,
+                        CertificateVerified = c.CertificateVerified
+                    })
                     .ToListAsync())
-                    .GroupBy(s => s.RegisterNumber.ToLower())
-                    .ToDictionary(g => g.Key, g => (Name: g.First().Name ?? "", Section: g.First().Section ?? ""));
+                    .Where(c => odMap.ContainsKey(c.OdId))
+                    .ToList();
 
+            if (scopeClass)
+            {
+                certs = certs.Where(c => matchingRegs.Contains((c.RegisterNumber ?? "").Trim().ToLower())).ToList();
+            }
+
+            var regNumbers = certs.Select(c => (c.RegisterNumber ?? "").Trim().ToLower()).Where(r => r.Length > 0).Distinct().ToList();
             var students = new List<AnalyticsStudentEntryDto>();
             int participated = 0, first = 0, second = 0, third = 0, other = 0;
 
-            foreach (var x in joined)
+            foreach (var c in certs)
             {
-                var regLower = x.c.RegisterNumber.ToLower();
-                studentInfo.TryGetValue(regLower, out var info);
+                if (!odMap.TryGetValue(c.OdId, out var o)) continue;
+                var regLower = (c.RegisterNumber ?? "").Trim().ToLower();
+                studentByReg.TryGetValue(regLower, out var sInfo);
 
-                var name = !string.IsNullOrEmpty(info.Name)
-                    ? info.Name
-                    : (regLower == (x.o.registerNumber ?? "").ToLower() ? x.o.StudentName : x.c.RegisterNumber) ?? x.c.RegisterNumber;
-                var section = info.Section ?? "";
+                var name = !string.IsNullOrEmpty(sInfo?.Name)
+                    ? sInfo.Name
+                    : (regLower == (o.registerNumber ?? "").ToLower() ? o.StudentName : c.RegisterNumber) ?? c.RegisterNumber;
+                var sec = sInfo?.Section ?? o.Section ?? "";
 
-                var status = (x.c.WinningStatus ?? "").Trim();
+                var status = (c.WinningStatus ?? "").Trim();
                 switch (status)
                 {
                     case "1st Prize": first++; break;
@@ -196,30 +294,28 @@ namespace OnlineOD.Service
                 students.Add(new AnalyticsStudentEntryDto
                 {
                     StudentName = name,
-                    RegisterNumber = x.c.RegisterNumber,
-                    Section = section,
-                    Event = x.o.Event ?? "",
-                    CollegeIndustry = x.o.CollegeIndustry ?? "",
+                    RegisterNumber = c.RegisterNumber ?? "",
+                    Section = sec,
+                    Event = o.Event ?? "",
+                    CollegeIndustry = o.CollegeIndustry ?? "",
                     WinningStatus = string.IsNullOrEmpty(status) ? "Not Specified" : status,
-                    FromDate = x.o.FromDate ?? "",
-                    ToDate = x.o.ToDate ?? "",
-                    CertificateVerified = x.c.CertificateVerified
+                    FromDate = o.FromDate ?? "",
+                    ToDate = o.ToDate ?? "",
+                    CertificateVerified = c.CertificateVerified
                 });
             }
 
-            var eventCounts = joined
-                .GroupBy(x => string.IsNullOrWhiteSpace(x.o.Event) ? "Unspecified" : x.o.Event!.Trim())
+            var eventCounts = certs
+                .Where(c => odMap.ContainsKey(c.OdId))
+                .GroupBy(c => { var o = odMap[c.OdId]; return string.IsNullOrWhiteSpace(o.Event) ? "Unspecified" : o.Event!.Trim(); })
                 .Select(g => new AnalyticsEventCountDto
                 {
                     Event = g.Key,
-                    Count = g.Select(x => x.c.RegisterNumber.ToLower()).Distinct().Count()
+                    Count = g.Select(c => (c.RegisterNumber ?? "").ToLower()).Distinct().Count()
                 })
                 .OrderByDescending(e => e.Count)
                 .ToList();
 
-            // OD count per company/college: distinct students from ALL OD
-            // applications for that company, not just certificate-linked
-            // ones — group ODs count once per member so headcount is right.
             var odCountByCompany = allDeptOds
                 .GroupBy(o => string.IsNullOrWhiteSpace(o.CollegeIndustry) ? "Unspecified" : o.CollegeIndustry!.Trim())
                 .ToDictionary(
@@ -228,13 +324,12 @@ namespace OnlineOD.Service
                         ? Math.Max(ParseList(o.RegisterNumbers).Count, 1)
                         : 1));
 
-            // Certificate count per company/college: distinct students who
-            // actually submitted a certificate for that company.
-            var certCountByCompany = joined
-                .GroupBy(x => string.IsNullOrWhiteSpace(x.o.CollegeIndustry) ? "Unspecified" : x.o.CollegeIndustry!.Trim())
+            var certCountByCompany = certs
+                .Where(c => odMap.ContainsKey(c.OdId))
+                .GroupBy(c => { var o = odMap[c.OdId]; return string.IsNullOrWhiteSpace(o.CollegeIndustry) ? "Unspecified" : o.CollegeIndustry!.Trim(); })
                 .ToDictionary(
                     g => g.Key,
-                    g => g.Select(x => x.c.RegisterNumber.ToLower()).Distinct().Count());
+                    g => g.Select(c => (c.RegisterNumber ?? "").ToLower()).Distinct().Count());
 
             var companyCounts = odCountByCompany.Keys
                 .Union(certCountByCompany.Keys)
@@ -251,7 +346,7 @@ namespace OnlineOD.Service
             {
                 TotalEvents = eventCounts.Count,
                 TotalParticipants = regNumbers.Count,
-                TotalCertificates = joined.Count,
+                TotalCertificates = certs.Count,
                 TotalOdApplications = allDeptOds.Count,
                 ParticipatedCount = participated,
                 FirstPrizeCount = first,
@@ -264,11 +359,286 @@ namespace OnlineOD.Service
             };
         }
 
+        public async Task<EventCoordinatorAnalyticsSummaryDto> GetEventCoordinatorAnalyticsAsync(
+            int staffId,
+            string? academicYear = null,
+            int? studentYear = null,
+            string? section = null,
+            string? eventName = null)
+        {
+            var staff = await _context.Staffs
+                .AsNoTracking()
+                .Where(s => s.StaffId == staffId)
+                .Select(s => new
+                {
+                    s.StaffId,
+                    s.Department,
+                    s.StaffRole,
+                    s.CompetitionTypeId,
+                    CompetitionTypeName = s.CompetitionType != null ? s.CompetitionType.Name : null,
+                    s.IsActive
+                })
+                .FirstOrDefaultAsync();
+
+            if (staff == null || !staff.IsActive ||
+                !(string.Equals(staff.StaffRole?.Trim(), "Event Coordinator", StringComparison.OrdinalIgnoreCase) ||
+                  string.Equals(staff.StaffRole?.Trim(), "Class & Event Coordinator", StringComparison.OrdinalIgnoreCase)) ||
+                !staff.CompetitionTypeId.HasValue)
+            {
+                throw new UnauthorizedAccessException("Only an active Event Coordinator can access competition analytics.");
+            }
+
+            var deptLower = (staff.Department ?? "").Trim().ToLower();
+            var ctId = staff.CompetitionTypeId.Value;
+
+            var compOds = await _context.OdApplies
+                .AsNoTracking()
+                .Where(o => o.RequiresEventCoordinatorAck
+                    && o.CompetitionTypeId == ctId
+                    && (o.department ?? "").Trim().ToLower() == deptLower
+                    && o.EventCoordinatorStatus != null
+                    && o.EventCoordinatorStatus != "Not Assigned")
+                .Select(o => new
+                {
+                    o.OdId,
+                    o.StudentId,
+                    o.StudentName,
+                    o.registerNumber,
+                    o.Section,
+                    o.Event,
+                    o.CollegeIndustry,
+                    o.FromDate,
+                    o.ToDate,
+                    o.AppliedDate,
+                    o.IsGroupOd,
+                    o.RegisterNumbers,
+                    o.FacultyStatus,
+                    o.HodStatus,
+                    o.EventCoordinatorStatus,
+                    o.StaffOverrideUsed
+                })
+                .ToListAsync();
+
+            var deptStudents = await _context.Students
+                .AsNoTracking()
+                .Where(s => (s.Department ?? "").Trim().ToLower() == deptLower)
+                .Select(s => new { s.StudentId, s.Name, s.RegisterNumber, s.Section, s.Year })
+                .ToListAsync();
+
+            var stuById = deptStudents.ToDictionary(s => s.StudentId);
+            var stuByReg = deptStudents
+                .Where(s => !string.IsNullOrWhiteSpace(s.RegisterNumber))
+                .GroupBy(s => s.RegisterNumber!.Trim().ToLower())
+                .ToDictionary(g => g.Key, g => g.First());
+
+            var cleanAcYear = (academicYear ?? "").Trim();
+            var cleanSec = (section ?? "").Trim().ToLower();
+            var cleanEvent = (eventName ?? "").Trim().ToLower();
+
+            // Apply optional filters (Academic Year e.g. "2025-2026" or "2026", Student Year, Section, Event)
+            var filteredOds = compOds.Where(o =>
+            {
+                stuById.TryGetValue(o.StudentId, out var applicant);
+                if (applicant == null && !string.IsNullOrWhiteSpace(o.registerNumber))
+                    stuByReg.TryGetValue(o.registerNumber.Trim().ToLower(), out applicant);
+
+                if (studentYear.HasValue && studentYear.Value > 0)
+                {
+                    bool yrOk = (applicant != null && applicant.Year == studentYear.Value)
+                        || (o.IsGroupOd && ParseList(o.RegisterNumbers).Any(m => stuByReg.TryGetValue(m.ToLower(), out var ms) && ms.Year == studentYear.Value));
+                    if (!yrOk) return false;
+                }
+
+                if (!string.IsNullOrEmpty(cleanSec) && cleanSec != "all")
+                {
+                    bool secOk = ((applicant?.Section ?? o.Section ?? "").Trim().ToLower() == cleanSec)
+                        || (o.IsGroupOd && ParseList(o.RegisterNumbers).Any(m => stuByReg.TryGetValue(m.ToLower(), out var ms) && (ms.Section ?? "").Trim().ToLower() == cleanSec));
+                    if (!secOk) return false;
+                }
+
+                if (!string.IsNullOrEmpty(cleanEvent) && cleanEvent != "all")
+                {
+                    if (!(o.Event ?? "").Trim().ToLower().Contains(cleanEvent))
+                        return false;
+                }
+
+                if (!string.IsNullOrEmpty(cleanAcYear) && !cleanAcYear.Equals("all", StringComparison.OrdinalIgnoreCase))
+                {
+                    DateTime refDate = DateTime.TryParse(o.FromDate, out var fd) ? fd : o.AppliedDate;
+                    if (cleanAcYear.Contains('-'))
+                    {
+                        var parts = cleanAcYear.Split('-', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                        if (parts.Length == 2 && int.TryParse(parts[0], out var y1) && int.TryParse(parts[1], out var y2))
+                        {
+                            var startDt = new DateTime(y1, 6, 1);
+                            var endDt = new DateTime(y2, 5, 31);
+                            if (refDate.Date < startDt || refDate.Date > endDt) return false;
+                        }
+                    }
+                    else if (int.TryParse(cleanAcYear, out var singleYr))
+                    {
+                        if (refDate.Year != singleYr) return false;
+                    }
+                }
+
+                return true;
+            }).ToList();
+
+            var odIds = filteredOds.Select(o => o.OdId).ToList();
+            var odMap = filteredOds.ToDictionary(o => o.OdId);
+
+            var certs = odIds.Count == 0
+                ? new List<OdCertificate>()
+                : await _context.OdCertificates
+                    .AsNoTracking()
+                    .Where(c => odIds.Contains(c.OdId) && !string.IsNullOrEmpty(c.CertificatePhotoUrl))
+                    .ToListAsync();
+
+            int approvedOds = filteredOds.Count(o => string.Equals(o.HodStatus, "Approved", StringComparison.OrdinalIgnoreCase));
+            int rejectedOds = filteredOds.Count(o =>
+                string.Equals(o.HodStatus, "Rejected", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(o.FacultyStatus, "Rejected", StringComparison.OrdinalIgnoreCase));
+            int pendingOds = filteredOds.Count - approvedOds - rejectedOds;
+
+            int ecPending = filteredOds.Count(o => string.Equals(o.EventCoordinatorStatus, "Pending", StringComparison.OrdinalIgnoreCase));
+            int ecApproved = filteredOds.Count(o => string.Equals(o.EventCoordinatorStatus, "Approved", StringComparison.OrdinalIgnoreCase));
+            int ecRejected = filteredOds.Count(o => string.Equals(o.EventCoordinatorStatus, "Rejected", StringComparison.OrdinalIgnoreCase));
+            int staffOverrides = filteredOds.Count(o => o.StaffOverrideUsed);
+
+            int participated = 0, first = 0, second = 0, third = 0, other = 0;
+            var certStudents = new List<AnalyticsStudentEntryDto>();
+            foreach (var c in certs)
+            {
+                if (!odMap.TryGetValue(c.OdId, out var o)) continue;
+                var regLower = (c.RegisterNumber ?? "").Trim().ToLower();
+                stuByReg.TryGetValue(regLower, out var sInfo);
+
+                var status = (c.WinningStatus ?? "").Trim();
+                switch (status)
+                {
+                    case "1st Prize": first++; break;
+                    case "2nd Prize": second++; break;
+                    case "3rd Prize": third++; break;
+                    case "Participated": participated++; break;
+                    default: other++; break;
+                }
+
+                certStudents.Add(new AnalyticsStudentEntryDto
+                {
+                    StudentName = sInfo?.Name ?? (regLower == (o.registerNumber ?? "").ToLower() ? (o.StudentName ?? "") : c.RegisterNumber ?? ""),
+                    RegisterNumber = c.RegisterNumber ?? "",
+                    Section = sInfo?.Section ?? o.Section ?? "",
+                    Event = o.Event ?? "",
+                    CollegeIndustry = o.CollegeIndustry ?? "",
+                    WinningStatus = string.IsNullOrEmpty(status) ? "Not Specified" : status,
+                    FromDate = o.FromDate ?? "",
+                    ToDate = o.ToDate ?? "",
+                    CertificateVerified = c.CertificateVerified
+                });
+            }
+
+            // Include all participating student rows if requested, or EventCounts from ALL filtered competition ODs
+            var eventCounts = filteredOds
+                .GroupBy(o => string.IsNullOrWhiteSpace(o.Event) ? "Unspecified" : o.Event!.Trim())
+                .Select(g => new AnalyticsEventCountDto
+                {
+                    Event = g.Key,
+                    Count = g.Sum(o => o.IsGroupOd ? Math.Max(ParseList(o.RegisterNumbers).Count, 1) : 1)
+                })
+                .OrderByDescending(e => e.Count)
+                .ToList();
+
+            var odCountByCompany = filteredOds
+                .GroupBy(o => string.IsNullOrWhiteSpace(o.CollegeIndustry) ? "Unspecified" : o.CollegeIndustry!.Trim())
+                .ToDictionary(g => g.Key, g => g.Sum(o => o.IsGroupOd ? Math.Max(ParseList(o.RegisterNumbers).Count, 1) : 1));
+
+            var certCountByCompany = certs
+                .Where(c => odMap.ContainsKey(c.OdId))
+                .GroupBy(c => { var o = odMap[c.OdId]; return string.IsNullOrWhiteSpace(o.CollegeIndustry) ? "Unspecified" : o.CollegeIndustry!.Trim(); })
+                .ToDictionary(g => g.Key, g => g.Select(c => (c.RegisterNumber ?? "").ToLower()).Distinct().Count());
+
+            var companyCounts = odCountByCompany.Keys
+                .Union(certCountByCompany.Keys)
+                .Select(company => new AnalyticsCompanyCountDto
+                {
+                    CollegeIndustry = company,
+                    OdCount = odCountByCompany.TryGetValue(company, out var odc) ? odc : 0,
+                    CertificateCount = certCountByCompany.TryGetValue(company, out var cc) ? cc : 0
+                })
+                .OrderByDescending(c => c.OdCount)
+                .ToList();
+
+            // Year & Section Breakdowns
+            var yearBreakdown = filteredOds
+                .GroupBy(o => stuById.TryGetValue(o.StudentId, out var a) ? a.Year : (stuByReg.TryGetValue((o.registerNumber ?? "").Trim().ToLower(), out var b) ? b.Year : 0))
+                .Where(g => g.Key > 0)
+                .OrderBy(g => g.Key)
+                .Select(g => new AnalyticsYearBreakdownDto
+                {
+                    Year = g.Key,
+                    OdCount = g.Count(),
+                    ApprovedCount = g.Count(x => string.Equals(x.HodStatus, "Approved", StringComparison.OrdinalIgnoreCase))
+                })
+                .ToList();
+
+            var sectionBreakdown = filteredOds
+                .GroupBy(o => ((stuById.TryGetValue(o.StudentId, out var a) ? a.Section : o.Section) ?? "Unspecified").Trim().ToUpper())
+                .OrderBy(g => g.Key)
+                .Select(g => new AnalyticsSectionBreakdownDto
+                {
+                    Section = g.Key,
+                    OdCount = g.Count(),
+                    ApprovedCount = g.Count(x => string.Equals(x.HodStatus, "Approved", StringComparison.OrdinalIgnoreCase))
+                })
+                .ToList();
+
+            // All distinct participants across filtered ODs (Fallback entry list even before certs)
+            var distinctParticipants = filteredOds
+                .SelectMany(o => o.IsGroupOd && !string.IsNullOrWhiteSpace(o.RegisterNumbers)
+                    ? ParseList(o.RegisterNumbers)
+                    : new List<string> { o.registerNumber ?? "" })
+                .Select(r => r.Trim().ToLower())
+                .Where(r => r.Length > 0)
+                .Distinct()
+                .Count();
+
+            return new EventCoordinatorAnalyticsSummaryDto
+            {
+                TotalEvents = eventCounts.Count,
+                TotalParticipants = distinctParticipants,
+                TotalCertificates = certs.Count,
+                TotalOdApplications = filteredOds.Count,
+                TotalCompetitionOds = filteredOds.Count,
+                ApprovedOds = approvedOds,
+                RejectedOds = rejectedOds,
+                PendingOds = pendingOds,
+                EcPendingCount = ecPending,
+                EcApprovedCount = ecApproved,
+                EcRejectedCount = ecRejected,
+                StaffOverrideCount = staffOverrides,
+                CertificatesUploadedCount = certs.Count,
+                CertificatesVerifiedCount = certs.Count(c => c.CertificateVerified),
+                CompetitionTypeName = staff.CompetitionTypeName,
+                ParticipatedCount = participated,
+                FirstPrizeCount = first,
+                SecondPrizeCount = second,
+                ThirdPrizeCount = third,
+                OtherCount = other,
+                EventCounts = eventCounts,
+                CompanyCounts = companyCounts,
+                YearBreakdown = yearBreakdown,
+                SectionBreakdown = sectionBreakdown,
+                Students = certStudents.OrderByDescending(s => s.FromDate).ToList()
+            };
+        }
+
         // Get OD applications approved by faculty for a department
         public async Task<List<OdApply>> GetApprovedByFacultyAsync(string department)
         {
+            var deptLower = (department ?? "").Trim().ToLower();
             return await _context.OdApplies
-                .Where(o => o.department == department && o.FacultyStatus == "Approved")
+                .AsNoTracking()
+                .Where(o => o.department != null && o.department.Trim().ToLower() == deptLower && o.FacultyStatus == "Approved")
                 .OrderByDescending(o => o.AppliedDate)
                 .ToListAsync();
         }
@@ -292,13 +662,15 @@ namespace OnlineOD.Service
 
                 if (memberRegs.Count > 0)
                 {
-                    var allStudents = await _context.Students.ToListAsync();
-                    var deactivated = allStudents
-                        .FirstOrDefault(s => memberRegs.Contains(s.RegisterNumber.ToUpper()) && !s.IsActive);
+                    var deactivated = await _context.Students
+                        .AsNoTracking()
+                        .Where(s => !s.IsActive && memberRegs.Contains(s.RegisterNumber.ToUpper()))
+                        .Select(s => s.RegisterNumber)
+                        .FirstOrDefaultAsync();
 
                     if (deactivated != null)
                     {
-                        throw new InvalidOperationException($"The student with register number {deactivated.RegisterNumber} has been deactivated by their class advisor and cannot be added to the Group OD.");
+                        throw new InvalidOperationException($"The student with register number {deactivated} has been deactivated by their class advisor and cannot be added to the Group OD.");
                     }
                 }
             }
@@ -389,10 +761,11 @@ namespace OnlineOD.Service
                 var primaryCoordinator = await _context.Staffs
                     .AsNoTracking()
                     .Where(s => s.IsActive
-                        && s.StaffRole == "Event Coordinator"
+                        && (s.StaffRole == "Event Coordinator" || s.StaffRole == "Class & Event Coordinator")
                         && s.CompetitionTypeId == resolvedType.Id
                         && (s.Department ?? "").Trim().ToLower() == deptNorm)
                     .OrderBy(s => s.StaffId)
+                    .Select(s => new { s.StaffId, s.Name })
                     .FirstOrDefaultAsync();
 
                 if (primaryCoordinator != null)
@@ -424,15 +797,25 @@ namespace OnlineOD.Service
         {
             var staff = await _context.Staffs
                 .AsNoTracking()
-                .FirstOrDefaultAsync(s => s.StaffId == staffId);
+                .Where(s => s.StaffId == staffId)
+                .Select(s => new Staff
+                {
+                    StaffId = s.StaffId,
+                    Department = s.Department,
+                    StaffRole = s.StaffRole,
+                    CompetitionTypeId = s.CompetitionTypeId,
+                    IsActive = s.IsActive
+                })
+                .FirstOrDefaultAsync();
 
-            if (staff == null || !staff.IsActive || staff.StaffRole != "Event Coordinator" || !staff.CompetitionTypeId.HasValue)
+            if (staff == null || !staff.IsActive || !staff.HasEventCoordinatorRole || !staff.CompetitionTypeId.HasValue)
                 return new List<OdApply>();
 
             var deptNorm = (staff.Department ?? "").Trim().ToLower();
             var ctId = staff.CompetitionTypeId.Value;
 
             return await _context.OdApplies
+                .AsNoTracking()
                 .Where(o => o.RequiresEventCoordinatorAck
                     && o.CompetitionTypeId == ctId
                     && (o.department ?? "").Trim().ToLower() == deptNorm
@@ -461,8 +844,20 @@ namespace OnlineOD.Service
             {
                 using var tx = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
 
-                var staff = await _context.Staffs.FindAsync(coordinatorStaffId);
-                if (staff == null || !staff.IsActive || staff.StaffRole != "Event Coordinator" || !staff.CompetitionTypeId.HasValue)
+                var staff = await _context.Staffs
+                    .AsNoTracking()
+                    .Where(s => s.StaffId == coordinatorStaffId)
+                    .Select(s => new Staff
+                    {
+                        StaffId = s.StaffId,
+                        Name = s.Name,
+                        Department = s.Department,
+                        StaffRole = s.StaffRole,
+                        CompetitionTypeId = s.CompetitionTypeId,
+                        IsActive = s.IsActive
+                    })
+                    .FirstOrDefaultAsync();
+                if (staff == null || !staff.IsActive || !staff.HasEventCoordinatorRole || !staff.CompetitionTypeId.HasValue)
                 {
                     await tx.RollbackAsync();
                     return new EventCoordinatorAckResult { Success = false, StatusCode = 403, Error = "Only an active Event Coordinator can acknowledge competition ODs." };
@@ -553,11 +948,24 @@ namespace OnlineOD.Service
                     return new StaffApprovalResult { Od = null };
                 }
 
-                var staff = await _context.Staffs.FindAsync(staffId);
-                if (staff != null && staff.StaffRole == "Event Coordinator")
+                var staff = await _context.Staffs
+                    .AsNoTracking()
+                    .Where(s => s.StaffId == staffId)
+                    .Select(s => new Staff
+                    {
+                        StaffId = s.StaffId,
+                        Name = s.Name,
+                        Department = s.Department,
+                        Section = s.Section,
+                        Year = s.Year,
+                        StaffRole = s.StaffRole,
+                        IsActive = s.IsActive
+                    })
+                    .FirstOrDefaultAsync();
+                if (staff != null && !staff.HasClassCoordinatorRole)
                 {
                     await tx.RollbackAsync();
-                    throw new UnauthorizedAccessException("Event Coordinators cannot perform Class Staff approval or rejection.");
+                    throw new UnauthorizedAccessException("Only a Class Coordinator can perform Class Staff approval or rejection.");
                 }
 
                 if (od.RequiresEventCoordinatorAck)
@@ -700,6 +1108,32 @@ namespace OnlineOD.Service
             return od;
         }
 
+        public async Task<(OdApply? od, bool conflict)> FinalApproveHodAsync(int odId, string status, string? hodDepartment = null)
+        {
+            var od = await _context.OdApplies.FindAsync(odId);
+            if (od == null) return (null, false);
+
+            if (!string.IsNullOrWhiteSpace(hodDepartment) &&
+                !string.Equals((od.department ?? "").Trim(), hodDepartment.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                throw new UnauthorizedAccessException("You are not authorized to approve OD applications outside of your department.");
+            }
+
+            if (IsOdOngoing(od.FromDate, od.ToDate))
+            {
+                throw new InvalidOperationException("This OD is already ongoing and can no longer be approved or rejected.");
+            }
+
+            if (!string.Equals(od.HodStatus, "Pending", StringComparison.OrdinalIgnoreCase))
+            {
+                return (od, true);
+            }
+
+            od.HodStatus = status;
+            await _context.SaveChangesAsync();
+            return (od, false);
+        }
+
         // Delete an OD application by ID
 
         public async Task<(bool success, string? error)> DeleteOdApplyAsync(int id)
@@ -781,19 +1215,21 @@ namespace OnlineOD.Service
         // (instead of one query per OD), then maps to the response DTO.
         public async Task<List<OdWithCertificatesDto>> AttachCertificatesAsync(List<OdApply> ods)
         {
+            if (ods == null || ods.Count == 0)
+                return new List<OdWithCertificatesDto>();
+
             var odIds = ods.Select(o => o.OdId).ToList();
             var allCerts = await _context.OdCertificates
+                .AsNoTracking()
                 .Where(c => odIds.Contains(c.OdId))
                 .ToListAsync();
             var certsByOd = allCerts.GroupBy(c => c.OdId).ToDictionary(g => g.Key, g => g.ToList());
 
             var studentIds = ods.Select(o => o.StudentId).Distinct().ToList();
-            var studentYears = await _context.Students
-                .Where(s => studentIds.Contains(s.StudentId))
-                .ToDictionaryAsync(s => s.StudentId, s => s.Year);
 
-            // Collect all involved register numbers across all ODs to compute missing previous certificates
+            // Collect all involved register numbers across all ODs to compute group member details & missing previous certs
             var allRegs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var groupRegsLower = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var od in ods)
             {
                 if (!string.IsNullOrWhiteSpace(od.registerNumber))
@@ -801,11 +1237,53 @@ namespace OnlineOD.Service
                 if (od.IsGroupOd && !string.IsNullOrWhiteSpace(od.RegisterNumbers))
                 {
                     foreach (var reg in ParseList(od.RegisterNumbers))
-                        allRegs.Add(reg.Trim());
+                    {
+                        var clean = reg.Trim();
+                        allRegs.Add(clean);
+                        groupRegsLower.Add(clean.ToLower());
+                    }
                 }
             }
 
-            var allMissing = await GetMissingPreviousCertificatesAsync(allRegs);
+            var studentRows = studentIds.Count == 0
+                ? new()
+                : await _context.Students
+                    .AsNoTracking()
+                    .Where(s => studentIds.Contains(s.StudentId))
+                    .Select(s => new { s.StudentId, s.Name, s.RegisterNumber, s.Department, s.Section, s.Year })
+                    .ToListAsync();
+
+            var studentYears = studentRows.GroupBy(s => s.StudentId).ToDictionary(g => g.Key, g => g.First().Year);
+            var studentByReg = studentRows
+                .Where(s => !string.IsNullOrWhiteSpace(s.RegisterNumber))
+                .GroupBy(s => s.RegisterNumber.Trim().ToLower())
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+            var missingMemberRegs = groupRegsLower.Where(r => !studentByReg.ContainsKey(r)).ToList();
+            if (missingMemberRegs.Count > 0)
+            {
+                var extraMembers = await _context.Students
+                    .AsNoTracking()
+                    .Where(s => missingMemberRegs.Contains(s.RegisterNumber.ToLower()))
+                    .Select(s => new { s.StudentId, s.Name, s.RegisterNumber, s.Department, s.Section, s.Year })
+                    .ToListAsync();
+
+                foreach (var m in extraMembers)
+                {
+                    var key = (m.RegisterNumber ?? "").Trim().ToLower();
+                    if (!string.IsNullOrEmpty(key) && !studentByReg.ContainsKey(key))
+                    {
+                        studentByReg[key] = m;
+                    }
+                }
+            }
+
+            var preloadedNames = studentByReg.ToDictionary(
+                kvp => kvp.Key,
+                kvp => kvp.Value.Name ?? "",
+                StringComparer.OrdinalIgnoreCase);
+
+            var allMissing = await GetMissingPreviousCertificatesInternalAsync(allRegs, null, preloadedNames);
             var missingByReg = allMissing
                 .GroupBy(m => m.RegisterNumber.Trim().ToLower())
                 .ToDictionary(g => g.Key, g => g.ToList());
@@ -816,6 +1294,7 @@ namespace OnlineOD.Service
                 if (!string.IsNullOrWhiteSpace(od.registerNumber))
                     memberRegs.Add(od.registerNumber.Trim().ToLower());
 
+                var groupMemberSummaries = new List<GroupMemberSummaryDto>();
                 if (od.IsGroupOd && !string.IsNullOrWhiteSpace(od.RegisterNumbers))
                 {
                     var rejected = ParseList(od.FacultyRejectedRegisterNumbers).Select(r => r.ToLower()).ToHashSet();
@@ -826,6 +1305,25 @@ namespace OnlineOD.Service
                         if (!rejected.Contains(rLower) || hodAppr.Contains(rLower))
                         {
                             memberRegs.Add(rLower);
+                        }
+
+                        if (studentByReg.TryGetValue(rLower, out var ms))
+                        {
+                            groupMemberSummaries.Add(new GroupMemberSummaryDto
+                            {
+                                RegisterNumber = ms.RegisterNumber,
+                                Name = ms.Name,
+                                Department = ms.Department,
+                                Section = ms.Section,
+                                Year = ms.Year
+                            });
+                        }
+                        else
+                        {
+                            groupMemberSummaries.Add(new GroupMemberSummaryDto
+                            {
+                                RegisterNumber = reg
+                            });
                         }
                     }
                 }
@@ -895,12 +1393,21 @@ namespace OnlineOD.Service
                     OriginalStartTime = od.OriginalStartTime,
                     OriginalEndTime = od.OriginalEndTime,
                     Certificates = certsByOd.TryGetValue(od.OdId, out var cList) ? cList : new List<OdCertificate>(),
-                    MissingPreviousCertificates = odMissingList
+                    MissingPreviousCertificates = odMissingList,
+                    GroupMembers = groupMemberSummaries
                 };
             }).ToList();
         }
 
-        public async Task<List<MissingCertificateDto>> GetMissingPreviousCertificatesAsync(IEnumerable<string> registerNumbers, int? currentOdId = null)
+        public Task<List<MissingCertificateDto>> GetMissingPreviousCertificatesAsync(IEnumerable<string> registerNumbers, int? currentOdId = null)
+        {
+            return GetMissingPreviousCertificatesInternalAsync(registerNumbers, currentOdId, null);
+        }
+
+        private async Task<List<MissingCertificateDto>> GetMissingPreviousCertificatesInternalAsync(
+            IEnumerable<string> registerNumbers,
+            int? currentOdId,
+            IReadOnlyDictionary<string, string>? preloadedNames)
         {
             var targets = registerNumbers
                 .Where(r => !string.IsNullOrWhiteSpace(r))
@@ -911,42 +1418,111 @@ namespace OnlineOD.Service
             if (targets.Count == 0) return new List<MissingCertificateDto>();
 
             var today = DateTime.Today;
+            var targetSet = targets.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-            // Fetch all approved ODs from database
-            var allApprovedOds = await _context.OdApplies
-                .Where(o => o.HodStatus == "Approved")
+            // Narrow DB query: only HOD-Approved ODs, avoiding huge IN parameter lists for large batches
+            var baseMissingQuery = _context.OdApplies
+                .AsNoTracking()
+                .Where(o => o.HodStatus == "Approved" && (!currentOdId.HasValue || o.OdId != currentOdId.Value));
+
+            if (targets.Count <= 40)
+            {
+                baseMissingQuery = baseMissingQuery.Where(o =>
+                    o.IsGroupOd || (o.registerNumber != null && targets.Contains(o.registerNumber.ToLower())));
+            }
+
+            var candidateOds = await baseMissingQuery
+                .Select(o => new
+                {
+                    o.OdId,
+                    o.registerNumber,
+                    o.StudentName,
+                    o.Event,
+                    o.FromDate,
+                    o.ToDate,
+                    o.CollegeIndustry,
+                    o.IsGroupOd,
+                    o.GroupName,
+                    o.RegisterNumbers,
+                    o.FacultyRejectedRegisterNumbers,
+                    o.HodApprovedRegisterNumbers,
+                    o.CertificatePhotoUrl
+                })
                 .ToListAsync();
 
-            // Filter to completed ODs (ToDate < today, and excluding currentOdId if specified)
-            var completedOds = allApprovedOds.Where(o =>
-            {
-                if (currentOdId.HasValue && o.OdId == currentOdId.Value) return false;
-                if (!DateTime.TryParse(o.ToDate, out var to)) return false;
-                return to.Date < today;
-            }).ToList();
+            var completedOds = candidateOds.Where(o =>
+                DateTime.TryParse(o.ToDate, out var to) && to.Date < today &&
+                (targetSet.Contains((o.registerNumber ?? "").Trim().ToLower()) ||
+                 (o.IsGroupOd && !string.IsNullOrWhiteSpace(o.RegisterNumbers) &&
+                  ParseList(o.RegisterNumbers).Any(m => targetSet.Contains(m.ToLower())))))
+                .ToList();
 
             if (completedOds.Count == 0) return new List<MissingCertificateDto>();
 
             var completedOdIds = completedOds.Select(o => o.OdId).ToList();
 
-            // Fetch all uploaded certificates for these completed ODs
-            var certs = await _context.OdCertificates
-                .Where(c => completedOdIds.Contains(c.OdId) && !string.IsNullOrEmpty(c.CertificatePhotoUrl))
+            // Fetch only OdId & RegisterNumber for uploaded certificates on these completed ODs
+            var certsQuery = _context.OdCertificates
+                .AsNoTracking()
+                .Where(c => !string.IsNullOrEmpty(c.CertificatePhotoUrl));
+
+            if (completedOdIds.Count <= 40)
+            {
+                certsQuery = certsQuery.Where(c => completedOdIds.Contains(c.OdId));
+            }
+
+            var certs = await certsQuery
+                .Select(c => new { c.OdId, c.RegisterNumber })
                 .ToListAsync();
 
+            var completedIdSet = completedOdIds.ToHashSet();
             var certsByOdAndReg = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var c in certs)
             {
-                if (!string.IsNullOrWhiteSpace(c.RegisterNumber))
+                if (completedIdSet.Contains(c.OdId) && !string.IsNullOrWhiteSpace(c.RegisterNumber))
                 {
                     certsByOdAndReg.Add($"{c.OdId}_{c.RegisterNumber.Trim().ToLower()}");
                 }
             }
 
-            // Fetch student names map
-            var students = await _context.Students
-                .Where(s => targets.Contains(s.RegisterNumber.ToLower()))
-                .ToDictionaryAsync(s => s.RegisterNumber.ToLower(), s => s.Name ?? "");
+            // Reuse preloaded names from AttachCertificatesAsync when available; only query DB for any missing registers
+            var students = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var uncachedTargets = new List<string>();
+            if (preloadedNames != null)
+            {
+                foreach (var t in targets)
+                {
+                    if (preloadedNames.TryGetValue(t, out var n))
+                        students[t] = n;
+                    else
+                        uncachedTargets.Add(t);
+                }
+            }
+            else
+            {
+                uncachedTargets.AddRange(targets);
+            }
+
+            if (uncachedTargets.Count > 0)
+            {
+                var fetchedNames = uncachedTargets.Count <= 40
+                    ? await _context.Students
+                        .AsNoTracking()
+                        .Where(s => uncachedTargets.Contains(s.RegisterNumber.ToLower()))
+                        .Select(s => new { s.RegisterNumber, s.Name })
+                        .ToListAsync()
+                    : await _context.Students
+                        .AsNoTracking()
+                        .Select(s => new { s.RegisterNumber, s.Name })
+                        .ToListAsync();
+
+                foreach (var s in fetchedNames)
+                {
+                    var key = (s.RegisterNumber ?? "").Trim().ToLower();
+                    if (!string.IsNullOrEmpty(key) && targetSet.Contains(key))
+                        students[key] = s.Name ?? "";
+                }
+            }
 
             var result = new List<MissingCertificateDto>();
 
@@ -1035,15 +1611,43 @@ namespace OnlineOD.Service
         // a shared group OD, and vice versa.
         private async Task<bool> IsMemberInStaffSectionAsync(string registerNumber, int staffId)
         {
-            var staff = await _context.Staffs.FindAsync(staffId);
-            if (staff == null) return false;
+            var staff = await _context.Staffs
+                .AsNoTracking()
+                .Where(s => s.StaffId == staffId)
+                .Select(s => new Staff
+                {
+                    StaffId = s.StaffId,
+                    Department = s.Department,
+                    Section = s.Section,
+                    Year = s.Year,
+                    StaffRole = s.StaffRole,
+                    IsActive = s.IsActive
+                })
+                .FirstOrDefaultAsync();
+            if (staff == null || !staff.HasClassCoordinatorRole) return false;
+
+            var staffDept = (staff.Department ?? "").Trim().ToLower();
             var staffSection = (staff.Section ?? "").Trim().ToLower();
+            var regLower = (registerNumber ?? "").Trim().ToLower();
 
             var student = await _context.Students
-                .FirstOrDefaultAsync(s => s.RegisterNumber.ToLower() == registerNumber.ToLower());
-            var studentSection = (student?.Section ?? "").Trim().ToLower();
+                .AsNoTracking()
+                .Where(s => s.RegisterNumber.ToLower() == regLower)
+                .Select(s => new { s.Department, s.Section, s.Year })
+                .FirstOrDefaultAsync();
+            if (student == null) return false;
 
-            return studentSection == staffSection;
+            var studentDept = (student.Department ?? "").Trim().ToLower();
+            var studentSection = (student.Section ?? "").Trim().ToLower();
+
+            if (!string.IsNullOrEmpty(staffDept) && studentDept != staffDept)
+                return false;
+            if (!string.IsNullOrEmpty(staffSection) && studentSection != staffSection)
+                return false;
+            if (staff.Year.HasValue && staff.Year.Value > 0 && student.Year != staff.Year.Value)
+                return false;
+
+            return true;
         }
 
         public async Task<OdApply?> RejectGroupMemberAsync(int odId, string registerNumber, int staffId)
@@ -1248,9 +1852,24 @@ namespace OnlineOD.Service
             string? startDate = null,
             string? endDate = null,
             int? year = null,
-            string? section = null)
+            string? section = null,
+            int? competitionTypeId = null)
         {
             IQueryable<OdApply> query = _context.OdApplies.AsNoTracking();
+
+            if (!string.IsNullOrWhiteSpace(department))
+            {
+                var deptFilter = department.Trim().ToLower();
+                query = query.Where(o => o.IsGroupOd || (o.department != null && o.department.Trim().ToLower() == deptFilter));
+            }
+
+            if (competitionTypeId.HasValue)
+            {
+                query = query.Where(o => o.RequiresEventCoordinatorAck
+                    && o.CompetitionTypeId == competitionTypeId.Value
+                    && o.EventCoordinatorStatus != null
+                    && o.EventCoordinatorStatus != "Not Assigned");
+            }
 
             if (!string.IsNullOrWhiteSpace(odType) && !odType.Equals("All", StringComparison.OrdinalIgnoreCase))
             {
@@ -1286,19 +1905,35 @@ namespace OnlineOD.Service
             if (candidateOds.Count == 0)
                 return new List<OdReportSearchResultDto>();
 
-            // Fast student lookups
-            var allStudents = await _context.Students.AsNoTracking().ToListAsync();
+            // Fast student lookups (only required columns, no Password/DOB)
+            var allStudents = await _context.Students
+                .AsNoTracking()
+                .Select(s => new Student
+                {
+                    StudentId = s.StudentId,
+                    Name = s.Name,
+                    RegisterNumber = s.RegisterNumber,
+                    Department = s.Department,
+                    Year = s.Year,
+                    Section = s.Section
+                })
+                .ToListAsync();
             var studentById = allStudents.ToDictionary(s => s.StudentId);
             var studentByReg = allStudents
                 .GroupBy(s => (s.RegisterNumber ?? "").Trim().ToLower())
                 .Where(g => !string.IsNullOrEmpty(g.Key))
                 .ToDictionary(g => g.Key, g => g.First());
 
-            // Fetch certificates for all candidate ODs
+            // Fetch certificates for all candidate ODs without large SQL IN parameter lists
             var candidateOdIds = candidateOds.Select(o => o.OdId).ToList();
-            var allOdCerts = await _context.OdCertificates.AsNoTracking()
-                .Where(c => candidateOdIds.Contains(c.OdId))
-                .ToListAsync();
+            var candidateIdSet = candidateOdIds.ToHashSet();
+            var allOdCerts = candidateOdIds.Count <= 40
+                ? await _context.OdCertificates.AsNoTracking()
+                    .Where(c => candidateOdIds.Contains(c.OdId))
+                    .ToListAsync()
+                : (await _context.OdCertificates.AsNoTracking().ToListAsync())
+                    .Where(c => candidateIdSet.Contains(c.OdId))
+                    .ToList();
             var certsByOd = allOdCerts.GroupBy(c => c.OdId).ToDictionary(g => g.Key, g => g.ToList());
 
             var targetDept = !string.IsNullOrWhiteSpace(department) ? department.Trim().ToLower() : null;
@@ -1638,9 +2273,10 @@ namespace OnlineOD.Service
             string? startDate = null,
             string? endDate = null,
             int? year = null,
-            string? section = null)
+            string? section = null,
+            int? competitionTypeId = null)
         {
-            var data = await SearchOdReportsAsync(department, studentName, registerNumber, classYearSection, eventName, collegeName, odType, certification, startDate, endDate, year, section);
+            var data = await SearchOdReportsAsync(department, studentName, registerNumber, classYearSection, eventName, collegeName, odType, certification, startDate, endDate, year, section, competitionTypeId);
 
             using var workbook = new ClosedXML.Excel.XLWorkbook();
             var ws = workbook.Worksheets.Add("OD Report");

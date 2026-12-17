@@ -15,14 +15,56 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     const year = localStorage.getItem('userYear') || '';
     let staffRole = (localStorage.getItem('staffRole') || '').trim();
+    let staffIsClassFlag = localStorage.getItem('staffIsClassCoordinator');
+    let staffIsEventFlag = localStorage.getItem('staffIsEventCoordinator');
     let staffCompetitionTypeName = (localStorage.getItem('staffCompetitionTypeName') || '').trim();
 
+    function hasClassCoordinatorRole() {
+        if (staffIsClassFlag === 'true') return true;
+        if (staffIsClassFlag === 'false') return false;
+        return staffRole !== 'Event Coordinator';
+    }
+
+    function hasEventCoordinatorRole() {
+        if (staffIsEventFlag === 'true') return true;
+        if (staffIsEventFlag === 'false') return false;
+        return staffRole === 'Event Coordinator' || staffRole === 'Class & Event Coordinator';
+    }
+
+    function isDualRoleStaff() {
+        return hasClassCoordinatorRole() && hasEventCoordinatorRole();
+    }
+
+    let activeDashboardMode = (!hasClassCoordinatorRole() && hasEventCoordinatorRole()) ? 'event' : 'class';
+
     function isEventCoordinatorRole() {
-        return staffRole === 'Event Coordinator';
+        return activeDashboardMode === 'event';
     }
 
     function configureRoleUI() {
+        const dual = isDualRoleStaff();
         const ec = isEventCoordinatorRole();
+        const roleTabsBar = document.getElementById('staffRoleTabsBar');
+        const roleTabClass = document.getElementById('roleTabClass');
+        const roleTabEvent = document.getElementById('roleTabEvent');
+        const roleTabClassSub = document.getElementById('roleTabClassSub');
+        const roleTabEventSub = document.getElementById('roleTabEventSub');
+
+        if (roleTabsBar) {
+            roleTabsBar.style.display = dual ? 'flex' : 'none';
+        }
+        if (dual) {
+            if (roleTabClass) roleTabClass.classList.toggle('active', !ec);
+            if (roleTabEvent) roleTabEvent.classList.toggle('active', ec);
+            if (roleTabClassSub) {
+                const yrLabel = year ? `${year}${getOrdinal(parseInt(year, 10) || 0)} Year` : 'All Years';
+                roleTabClassSub.textContent = `${dept || '-'} · ${yrLabel}${section ? ' · Sec ' + section : ''}`;
+            }
+            if (roleTabEventSub) {
+                roleTabEventSub.textContent = `${dept || '-'} · ${staffCompetitionTypeName || 'Event Ack'}`;
+            }
+        }
+
         const roleEl = document.getElementById('teacherRoleText');
         const mobileTitle = document.querySelector('.mobile-title');
         const secDetail = document.getElementById('teacherSectionDetail');
@@ -31,21 +73,24 @@ document.addEventListener('DOMContentLoaded', async () => {
         const compVal = document.getElementById('teacherCompType');
 
         if (ec) {
-            if (roleEl) roleEl.textContent = 'Event Coordinator';
-            if (mobileTitle) mobileTitle.textContent = 'Event Coordinator';
-            if (secDetail) secDetail.style.display = 'none';
-            if (yrDetail) yrDetail.style.display = 'none';
+            if (roleEl) roleEl.textContent = dual ? 'Class & Event Coordinator (Acknowledgement Mode)' : 'Event Coordinator';
+            if (mobileTitle) mobileTitle.textContent = dual ? 'Coordination Ack' : 'Event Coordinator';
+            if (secDetail) secDetail.style.display = dual ? '' : 'none';
+            if (yrDetail) yrDetail.style.display = dual ? '' : 'none';
             if (compDetail) compDetail.style.display = '';
             if (compVal) compVal.textContent = staffCompetitionTypeName || 'Competition Coordinator';
         } else {
-            if (roleEl) roleEl.textContent = 'Faculty / Class Advisor';
+            if (roleEl) roleEl.textContent = dual ? 'Class & Event Coordinator (Class Mode)' : 'Faculty / Class Advisor';
             if (mobileTitle) mobileTitle.textContent = 'Staff Dashboard';
             if (secDetail) secDetail.style.display = '';
             if (yrDetail) yrDetail.style.display = '';
-            if (compDetail) compDetail.style.display = 'none';
+            if (compDetail) compDetail.style.display = dual ? '' : 'none';
+            if (dual && compVal) compVal.textContent = staffCompetitionTypeName || 'Competition Coordinator';
         }
 
-        ['navCertificates', 'navStudents', 'navAnalytics'].forEach(id => {
+        // My Students is strictly hidden in Event Coordinator / Coordination Acknowledgement mode.
+        // Certificates & Analytics remain visible in BOTH modes.
+        ['navStudents'].forEach(id => {
             const btn = document.getElementById(id);
             if (!btn) return;
             btn.classList.toggle('ec-hidden-nav', ec);
@@ -58,7 +103,45 @@ document.addEventListener('DOMContentLoaded', async () => {
                 else prev.style.removeProperty('display');
             }
         });
+        ['navCertificates', 'navAnalytics'].forEach(id => {
+            const btn = document.getElementById(id);
+            if (!btn) return;
+            btn.classList.remove('ec-hidden-nav');
+            btn.style.removeProperty('display');
+            const prev = btn.previousElementSibling;
+            if (prev && prev.classList.contains('nav-label')) {
+                prev.classList.remove('ec-hidden-nav');
+                prev.style.removeProperty('display');
+            }
+        });
     }
+
+    async function switchDashboardMode(mode) {
+        if (mode === activeDashboardMode) return;
+        if (mode === 'event' && !hasEventCoordinatorRole()) return;
+        if (mode === 'class' && !hasClassCoordinatorRole()) return;
+
+        activeDashboardMode = mode;
+        if (mode === 'event' && currentFilter === 'students') {
+            currentFilter = 'pending';
+        }
+        document.querySelectorAll('.nav-item[data-filter]').forEach(b => {
+            b.classList.toggle('active', b.dataset.filter === currentFilter);
+        });
+        configureRoleUI();
+        calendarODs = null;
+        certsLoaded = false;
+        allCerts = [];
+        await loadODs();
+        if (currentFilter === 'analytics') {
+            loadAnalytics();
+        } else if (currentFilter === 'calendar') {
+            loadCalendarData();
+        }
+    }
+
+    document.getElementById('roleTabClass')?.addEventListener('click', () => switchDashboardMode('class'));
+    document.getElementById('roleTabEvent')?.addEventListener('click', () => switchDashboardMode('event'));
 
     async function syncStaffProfile() {
         try {
@@ -69,12 +152,25 @@ document.addEventListener('DOMContentLoaded', async () => {
                 staffRole = (p.staffRole || '').trim();
                 localStorage.setItem('staffRole', staffRole);
             }
+            if (p.isClassCoordinator !== undefined) {
+                staffIsClassFlag = p.isClassCoordinator ? 'true' : 'false';
+                localStorage.setItem('staffIsClassCoordinator', staffIsClassFlag);
+            }
+            if (p.isEventCoordinator !== undefined) {
+                staffIsEventFlag = p.isEventCoordinator ? 'true' : 'false';
+                localStorage.setItem('staffIsEventCoordinator', staffIsEventFlag);
+            }
             if (p.competitionTypeId !== undefined) {
                 localStorage.setItem('staffCompetitionTypeId', p.competitionTypeId ? String(p.competitionTypeId) : '');
             }
             if (p.competitionTypeName !== undefined) {
                 staffCompetitionTypeName = (p.competitionTypeName || '').trim();
                 localStorage.setItem('staffCompetitionTypeName', staffCompetitionTypeName);
+            }
+            if (!hasClassCoordinatorRole() && hasEventCoordinatorRole()) {
+                activeDashboardMode = 'event';
+            } else if (hasClassCoordinatorRole() && !hasEventCoordinatorRole()) {
+                activeDashboardMode = 'class';
             }
             configureRoleUI();
         } catch (err) {
@@ -151,13 +247,44 @@ document.addEventListener('DOMContentLoaded', async () => {
     // so we fetch the full student list once and use it to resolve each
     // member's name/class for the certificate details table.
     let studentLookup = {};
+    function mergeGroupMembersIntoLookup(ods) {
+        if (!Array.isArray(ods)) return;
+        ods.forEach(o => {
+            const members = o.groupMembers || o.GroupMembers || [];
+            if (Array.isArray(members)) {
+                members.forEach(m => {
+                    const reg = (m.registerNumber || m.RegisterNumber || '').trim().toLowerCase();
+                    if (reg) {
+                        studentLookup[reg] = {
+                            name: m.name || m.Name || studentLookup[reg]?.name || '',
+                            department: m.department || m.Department || studentLookup[reg]?.department || '',
+                            section: m.section || m.Section || studentLookup[reg]?.section || '',
+                            year: m.year ?? m.Year ?? studentLookup[reg]?.year ?? ''
+                        };
+                    }
+                });
+            }
+        });
+        if (window.setStudentNameLookup) {
+            const nameMap = {};
+            Object.keys(studentLookup).forEach(k => {
+                if (studentLookup[k].name) nameMap[k] = studentLookup[k].name;
+            });
+            window.setStudentNameLookup(nameMap);
+        }
+    }
+
     async function loadStudentLookup() {
+        if (!hasClassCoordinatorRole()) return;
         try {
-            const res = await authFetch(`${API_BASE}/api/Student?_=${Date.now()}`, { cache: 'no-store' });
+            const url = `${API_BASE}/api/Student/BySection?department=${encodeURIComponent(dept)}` +
+                        `${section ? `&section=${encodeURIComponent(section)}` : ''}&_=${Date.now()}`;
+            const res = await authFetch(url, { cache: 'no-store' });
             if (!res.ok) return;
             const students = await res.json();
-            studentLookup = {};
-            students.forEach(s => {
+            myStudentsList = Array.isArray(students) ? students : [];
+            setEl('studentsCount', myStudentsList.length);
+            myStudentsList.forEach(s => {
                 const reg = (s.registerNumber || s.RegisterNumber || '').trim().toLowerCase();
                 if (reg) studentLookup[reg] = {
                     name: s.name || s.Name || '',
@@ -173,8 +300,6 @@ document.addEventListener('DOMContentLoaded', async () => {
                 });
                 window.setStudentNameLookup(nameMap);
             }
-            // Re-render if the certificates tab is already showing, so member
-            // names fill in even if this lookup finished after the first paint.
             if (currentFilter === 'certificates' && certsLoaded) {
                 renderCertificates(searchFilterCerts(allCerts));
             }
@@ -185,10 +310,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     // For a group OD, figures out which members belong to THIS staff's own
-    // Department + Section, and whether every one of them already has a
-    // faculty decision recorded — used to hide the Approve/Reject buttons
-    // once this staff's own class is done, even while the OD as a whole
-    // stays "Pending" waiting on another section's staff.
+    // Department + Year + Section, and whether every one of them already has a
+    // faculty decision recorded.
     function getMyDecisionState(od) {
         if (!od.isGroupOd) {
             return { mineTotal: 1, mineDecided: od.facultyStatus !== 'Pending' };
@@ -196,13 +319,20 @@ document.addEventListener('DOMContentLoaded', async () => {
         const members = (od.registerNumbers || '').split(',').map(r => r.trim()).filter(r => r);
         const approved = (od.facultyApprovedRegisterNumbers || '').split(',').map(r => r.trim().toLowerCase()).filter(Boolean);
         const rejected = (od.facultyRejectedRegisterNumbers || '').split(',').map(r => r.trim().toLowerCase()).filter(Boolean);
+        const gmList = od.groupMembers || od.GroupMembers || [];
 
         const mine = members.filter(reg => {
             const isApplicant = reg.toLowerCase() === (od.registerNumber || '').toLowerCase();
-            const memberDept = isApplicant ? (od.department || '') : (lookupStudent(reg)?.department || '');
-            const memberSection = isApplicant ? (od.section || od.Section || '') : (lookupStudent(reg)?.section || '');
-            return memberDept.trim().toLowerCase() === (dept || '').trim().toLowerCase()
-                && memberSection.trim().toLowerCase() === (section || '').trim().toLowerCase();
+            const gm = Array.isArray(gmList) ? gmList.find(m => (m.registerNumber || m.RegisterNumber || '').toLowerCase() === reg.toLowerCase()) : null;
+            const known = gm || lookupStudent(reg);
+            const memberDept = isApplicant ? (od.department || '') : (known?.department || '');
+            const memberSection = isApplicant ? (od.section || od.Section || '') : (known?.section || '');
+            const memberYear = isApplicant ? (od.year ?? od.Year ?? '') : (known?.year ?? '');
+
+            const deptOk = memberDept.trim().toLowerCase() === (dept || '').trim().toLowerCase();
+            const secOk = !section || memberSection.trim().toLowerCase() === (section || '').trim().toLowerCase();
+            const yearOk = !year || !memberYear || String(memberYear) === String(year);
+            return deptOk && secOk && yearOk;
         });
 
         const mineDecided = mine.length > 0 && mine.every(reg =>
@@ -261,14 +391,37 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Section-B student's request is only ever visible to Section-B staff.
     async function loadODs() {
         try {
-            const url = `${API_BASE}/api/Faculty/PendingODs/${encodeURIComponent(dept)}` +
-                        `${section ? `?section=${encodeURIComponent(section)}&` : '?'}_=${Date.now()}`;
+            const url = isEventCoordinatorRole()
+                ? `${API_BASE}/api/Faculty/EventCoordinatorODs?_=${Date.now()}`
+                : `${API_BASE}/api/Faculty/PendingODs/${encodeURIComponent(dept)}` +
+                  `${section ? `?section=${encodeURIComponent(section)}&` : '?'}_=${Date.now()}`;
             const res = await authFetch(url, { cache: 'no-store' });
             if (!res.ok) { console.error('Load ODs failed:', res.status); return; }
             allODs = await res.json();
+            mergeGroupMembersIntoLookup(allODs);
+            deriveCertificatesFromODs();
             updateCounts(allODs);
             if (currentFilter !== 'certificates' && currentFilter !== 'analytics') applyFilter(currentFilter);
+            else if (currentFilter === 'certificates') renderCertificates(searchFilterCerts(allCerts));
         } catch (err) { console.error(err); showToast('error', 'Failed to load ODs'); }
+    }
+
+    function deriveCertificatesFromODs() {
+        const today = new Date(); today.setHours(0, 0, 0, 0);
+        const ec = isEventCoordinatorRole();
+        allCerts = (allODs || []).filter(o => {
+            if (ec) {
+                if (o.hodStatus !== 'Approved' && o.facultyStatus !== 'Approved') return false;
+            } else {
+                if (o.facultyStatus !== 'Approved') return false;
+            }
+            const to = o.toDate ? new Date(o.toDate) : null;
+            if (!to || isNaN(to.getTime())) return false;
+            to.setHours(0, 0, 0, 0);
+            return to < today;
+        });
+        certsLoaded = true;
+        setEl('certificatesCount', allCerts.length);
     }
 
     // ── Analytics — four-box class-scoped analytics ──
@@ -284,8 +437,256 @@ document.addEventListener('DOMContentLoaded', async () => {
         return document.documentElement.getAttribute('data-theme') === 'light' ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.06)';
     }
 
+    let ecAckStatusChartInst = null;
+    let ecEventsChartInst = null;
+    let ecYearSectionChartInst = null;
+    let ecFilterEventsBound = false;
+
+    function initEcAnalyticsFilters() {
+        if (ecFilterEventsBound) return;
+        ecFilterEventsBound = true;
+
+        ['ecFilterAcademicYear', 'ecFilterStudentYear', 'ecFilterSection', 'ecFilterEvent'].forEach(id => {
+            document.getElementById(id)?.addEventListener('change', () => {
+                if (isEventCoordinatorRole()) loadAnalytics();
+            });
+        });
+
+        document.getElementById('ecFilterReset')?.addEventListener('click', () => {
+            ['ecFilterAcademicYear', 'ecFilterStudentYear', 'ecFilterSection', 'ecFilterEvent'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.value = '';
+            });
+            if (isEventCoordinatorRole()) loadAnalytics();
+        });
+    }
+
+    function populateEcFilterDropdowns() {
+        const acSel = document.getElementById('ecFilterAcademicYear');
+        const secSel = document.getElementById('ecFilterSection');
+        const evSel = document.getElementById('ecFilterEvent');
+
+        if (acSel && acSel.options.length <= 1) {
+            const years = new Set();
+            const curYr = new Date().getFullYear();
+            years.add(`${curYr - 1}-${curYr}`);
+            years.add(`${curYr}-${curYr + 1}`);
+            (allODs || []).forEach(o => {
+                const dt = new Date(o.fromDate || o.appliedDate || '');
+                if (!isNaN(dt.getTime())) {
+                    const y = dt.getFullYear();
+                    const ac = dt.getMonth() >= 5 ? `${y}-${y + 1}` : `${y - 1}-${y}`;
+                    years.add(ac);
+                }
+            });
+            [...years].sort().reverse().forEach(ac => {
+                const opt = document.createElement('option');
+                opt.value = ac;
+                opt.textContent = ac;
+                acSel.appendChild(opt);
+            });
+        }
+
+        if (secSel && secSel.options.length <= 1) {
+            const secs = new Set();
+            (allODs || []).forEach(o => {
+                const s = (o.section || o.Section || '').trim().toUpperCase();
+                if (s) secs.add(s);
+            });
+            [...secs].sort().forEach(s => {
+                const opt = document.createElement('option');
+                opt.value = s;
+                opt.textContent = `Section ${s}`;
+                secSel.appendChild(opt);
+            });
+        }
+
+        if (evSel && evSel.options.length <= 1) {
+            const events = new Set();
+            (allODs || []).forEach(o => {
+                const ev = (o.event || o.Event || '').trim();
+                if (ev) events.add(ev);
+            });
+            [...events].sort().forEach(ev => {
+                const opt = document.createElement('option');
+                opt.value = ev;
+                opt.textContent = ev;
+                evSel.appendChild(opt);
+            });
+        }
+    }
+
+    async function loadEcAnalytics() {
+        initEcAnalyticsFilters();
+        populateEcFilterDropdowns();
+        initReportSearch();
+
+        const titleEl = document.getElementById('ecAnalyticsTitle');
+        const subEl = document.getElementById('ecAnalyticsSubtitle');
+        if (titleEl) titleEl.textContent = `Competition Analytics${staffCompetitionTypeName ? ' — ' + staffCompetitionTypeName : ''}`;
+        if (subEl) subEl.textContent = `Department: ${dept || '-'} · Competition Type: ${staffCompetitionTypeName || 'Assigned Competition'}`;
+
+        const params = new URLSearchParams();
+        const acYr = document.getElementById('ecFilterAcademicYear')?.value || '';
+        const stYr = document.getElementById('ecFilterStudentYear')?.value || '';
+        const secV = document.getElementById('ecFilterSection')?.value || '';
+        const evV = document.getElementById('ecFilterEvent')?.value || '';
+        if (acYr) params.append('academicYear', acYr);
+        if (stYr) params.append('studentYear', stYr);
+        if (secV) params.append('section', secV);
+        if (evV) params.append('eventName', evV);
+        params.append('_', Date.now().toString());
+
+        const res = await authFetch(`${API_BASE}/api/OdApply/EventCoordinatorAnalytics?${params.toString()}`, { cache: 'no-store' });
+        if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            showToast('error', err.message || 'Failed to load Event Coordinator analytics.');
+            return;
+        }
+        const data = await res.json();
+        renderEcAnalytics(data);
+    }
+
+    function renderEcAnalytics(data) {
+        const tc = chartTextColor();
+        const gc = chartGridColor();
+
+        setEl('ecKpiTotal', data.totalCompetitionOds ?? 0);
+        setEl('ecKpiApproved', data.approvedOds ?? 0);
+        setEl('ecKpiRejected', data.rejectedOds ?? 0);
+        setEl('ecKpiPending', data.pendingOds ?? 0);
+        setEl('ecKpiAckSplit', `${data.ecApprovedCount ?? 0} / ${data.ecRejectedCount ?? 0} / ${data.ecPendingCount ?? 0}`);
+        setEl('ecKpiCerts', `${data.certificatesUploadedCount ?? 0} / ${data.certificatesVerifiedCount ?? 0}`);
+
+        setEl('ecChartAckBadge', `${data.totalCompetitionOds ?? 0} ODs`);
+        const ackCtx = document.getElementById('ecAckStatusChart');
+        if (ackCtx && window.Chart) {
+            if (ecAckStatusChartInst) ecAckStatusChartInst.destroy();
+            ecAckStatusChartInst = new Chart(ackCtx, {
+                type: 'doughnut',
+                data: {
+                    labels: ['EC Approved', 'EC Rejected', 'EC Pending', 'Staff Override'],
+                    datasets: [{
+                        data: [data.ecApprovedCount ?? 0, data.ecRejectedCount ?? 0, data.ecPendingCount ?? 0, data.staffOverrideCount ?? 0],
+                        backgroundColor: ['#10b981', '#f43f5e', '#f59e0b', '#6366f1'],
+                        borderWidth: 0
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    cutout: '62%',
+                    plugins: { legend: { position: 'bottom', labels: { color: tc, font: { size: 10 } } } }
+                }
+            });
+        }
+
+        const eventsList = Array.isArray(data.eventCounts) ? data.eventCounts : [];
+        setEl('ecChartEventsBadge', `${eventsList.length} Events`);
+        setEl('ecEventTableBadge', `${eventsList.length}`);
+        const evCtx = document.getElementById('ecEventsChart');
+        if (evCtx && window.Chart) {
+            if (ecEventsChartInst) ecEventsChartInst.destroy();
+            ecEventsChartInst = new Chart(evCtx, {
+                type: 'bar',
+                data: {
+                    labels: eventsList.length ? eventsList.slice(0, 8).map(e => e.event) : ['No Events'],
+                    datasets: [{
+                        label: 'Participants',
+                        data: eventsList.length ? eventsList.slice(0, 8).map(e => e.count) : [0],
+                        backgroundColor: '#6366f1',
+                        borderRadius: 6
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        x: { ticks: { color: tc, font: { size: 10 } }, grid: { color: gc } },
+                        y: { beginAtZero: true, ticks: { color: tc, stepSize: 1, precision: 0 }, grid: { color: gc } }
+                    }
+                }
+            });
+        }
+
+        const secBreak = Array.isArray(data.sectionBreakdown) ? data.sectionBreakdown : [];
+        const yrBreak = Array.isArray(data.yearBreakdown) ? data.yearBreakdown : [];
+        const ysLabels = secBreak.length
+            ? secBreak.map(s => `Sec ${s.section}`)
+            : yrBreak.map(y => `Year ${y.year}`);
+        const ysTotal = secBreak.length ? secBreak.map(s => s.odCount) : yrBreak.map(y => y.odCount);
+        const ysAppr = secBreak.length ? secBreak.map(s => s.approvedCount) : yrBreak.map(y => y.approvedCount);
+
+        setEl('ecChartBreakdownBadge', `${ysLabels.length} group(s)`);
+        const ysCtx = document.getElementById('ecYearSectionChart');
+        if (ysCtx && window.Chart) {
+            if (ecYearSectionChartInst) ecYearSectionChartInst.destroy();
+            ecYearSectionChartInst = new Chart(ysCtx, {
+                type: 'bar',
+                data: {
+                    labels: ysLabels.length ? ysLabels : ['No Data'],
+                    datasets: [
+                        { label: 'Total ODs', data: ysTotal.length ? ysTotal : [0], backgroundColor: 'rgba(99,102,241,0.7)', borderRadius: 5 },
+                        { label: 'HOD Approved', data: ysAppr.length ? ysAppr : [0], backgroundColor: '#10b981', borderRadius: 5 }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { position: 'bottom', labels: { color: tc, font: { size: 10 } } } },
+                    scales: {
+                        x: { ticks: { color: tc, font: { size: 10 } }, grid: { color: gc } },
+                        y: { beginAtZero: true, ticks: { color: tc, stepSize: 1, precision: 0 }, grid: { color: gc } }
+                    }
+                }
+            });
+        }
+
+        const evBody = document.getElementById('ecEventWiseBody');
+        if (evBody) {
+            evBody.innerHTML = eventsList.length
+                ? eventsList.map(ev => `<tr><td>${escHtml(ev.event)}</td><td><strong>${ev.count}</strong></td></tr>`).join('')
+                : '<tr><td colspan="2" class="table-empty">No event records found.</td></tr>';
+        }
+
+        const participants = Array.isArray(data.students) ? data.students : [];
+        setEl('ecParticipantsBadge', `${participants.length} record(s)`);
+        const partBody = document.getElementById('ecStudentParticipationBody');
+        if (partBody) {
+            partBody.innerHTML = participants.length
+                ? participants.map(st => `
+                    <tr>
+                        <td><strong>${escHtml(st.studentName || '-')}</strong></td>
+                        <td>${escHtml(st.registerNumber || '-')}</td>
+                        <td>${escHtml(st.section || '-')}</td>
+                        <td>${escHtml(st.event || '-')}</td>
+                        <td>${escHtml(st.collegeIndustry || '-')}</td>
+                        <td>${escHtml(st.fromDate || '')}${st.toDate && st.toDate !== st.fromDate ? ' → ' + escHtml(st.toDate) : ''}</td>
+                        <td><span class="status-badge ${resultTagClass(st.winningStatus)}">${escHtml(st.winningStatus || 'Participated')}</span></td>
+                        <td>${st.certificateVerified ? '<span style="color:#10b981;font-weight:700;">✓ Verified</span>' : '<span style="color:#94a3b8;">Pending</span>'}</td>
+                    </tr>`).join('')
+                : '<tr><td colspan="8" class="table-empty">No certificate/participation records found yet.</td></tr>';
+        }
+    }
+
     async function loadAnalytics() {
         try {
+            const stdEl = document.getElementById('staffAnalyticsStandard');
+            const ecEl = document.getElementById('ecAnalyticsContainer');
+            const timeBar = document.getElementById('timeFilterBar');
+
+            if (isEventCoordinatorRole()) {
+                if (stdEl) stdEl.style.display = 'none';
+                if (ecEl) ecEl.style.display = 'block';
+                if (timeBar) timeBar.style.display = 'none';
+                await loadEcAnalytics();
+                return;
+            }
+
+            if (ecEl) ecEl.style.display = 'none';
+            if (stdEl) stdEl.style.display = 'block';
+
             // Show class info banner
             const infoEl = document.getElementById('analyticsClassInfo');
             if (infoEl) {
@@ -720,9 +1121,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         try {
             const params = new URLSearchParams();
             if (dept) params.append('department', dept);
-            // Pass staffId so the backend enforces this staff member's actual assigned year/section.
-            // The backend will look up the real Year and Section from the Staff table.
-            // This prevents a staff member from manipulating year/section query params.
+            if (isEventCoordinatorRole()) params.append('mode', 'ec');
             if (facultyId) params.append('staffId', facultyId);
             if (studentName) params.append('studentName', studentName);
             if (registerNumber) params.append('registerNumber', registerNumber);
@@ -886,7 +1285,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const params = new URLSearchParams();
         if (dept) params.append('department', dept);
-        // Pass staffId so the backend enforces this staff member's actual assigned year/section.
+        if (isEventCoordinatorRole()) params.append('mode', 'ec');
         if (facultyId) params.append('staffId', facultyId);
         if (studentName) params.append('studentName', studentName);
         if (registerNumber) params.append('registerNumber', registerNumber);
@@ -934,23 +1333,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     // restricted to this staff member's own Department + Section.
     async function loadCertificates() {
         try {
-            // Cache-bust: avoids a stale cached response masking a certificate
-            // the student just uploaded.
-            const url = `${API_BASE}/api/Faculty/PendingODs/${encodeURIComponent(dept)}` +
-                        `${section ? `?section=${encodeURIComponent(section)}&` : '?'}_=${Date.now()}`;
+            const url = isEventCoordinatorRole()
+                ? `${API_BASE}/api/Faculty/EventCoordinatorODs?_=${Date.now()}`
+                : `${API_BASE}/api/Faculty/PendingODs/${encodeURIComponent(dept)}` +
+                  `${section ? `?section=${encodeURIComponent(section)}&` : '?'}_=${Date.now()}`;
             const res = await authFetch(url, { cache: 'no-store' });
             if (!res.ok) { console.error('Load certificates failed:', res.status); return; }
-            const data = await res.json();
-            const today = new Date(); today.setHours(0, 0, 0, 0);
-            allCerts = data.filter(o => {
-                if (o.facultyStatus !== 'Approved') return false;
-                const to = o.toDate ? new Date(o.toDate) : null;
-                if (!to || isNaN(to.getTime())) return false;
-                to.setHours(0, 0, 0, 0);
-                return to < today;
-            });
-            certsLoaded = true;
-            setEl('certificatesCount', allCerts.length);
+            allODs = await res.json();
+            mergeGroupMembersIntoLookup(allODs);
+            deriveCertificatesFromODs();
             if (currentFilter === 'certificates') renderCertificates(searchFilterCerts(allCerts));
         } catch (err) { console.error(err); showToast('error', 'Failed to load certificates'); }
     }
@@ -1080,23 +1471,27 @@ document.addEventListener('DOMContentLoaded', async () => {
         applySectionMeta(filter);
 
         if (filter === 'students') {
-            if (searchBox) searchBox.style.display = 'none';
-            if (timeBar)   timeBar.style.display = 'none';
-            if (requestsContainer) requestsContainer.style.display = 'none';
-            if (emptyState) emptyState.style.display = 'none';
-            if (analyticsView) analyticsView.style.display = 'none';
-            if (calendarView) calendarView.style.display = 'none';
-            if (studentsView) studentsView.style.display = 'block';
-            // Hide the section-title refresh btn — students card has its own refresh
-            const mainRefreshBtn = document.getElementById('refreshBtn');
-            if (mainRefreshBtn) mainRefreshBtn.style.display = 'none';
-            setEl('sectionCount', '');
-            if (staffSubtabOdHistory && staffSubtabOdHistory.classList.contains('active')) {
-                loadStaffOdHistory();
+            if (isEventCoordinatorRole()) {
+                currentFilter = 'pending';
+                filter = 'pending';
             } else {
-                loadMyStudents();
+                if (searchBox) searchBox.style.display = 'none';
+                if (timeBar)   timeBar.style.display = 'none';
+                if (requestsContainer) requestsContainer.style.display = 'none';
+                if (emptyState) emptyState.style.display = 'none';
+                if (analyticsView) analyticsView.style.display = 'none';
+                if (calendarView) calendarView.style.display = 'none';
+                if (studentsView) studentsView.style.display = 'block';
+                const mainRefreshBtn = document.getElementById('refreshBtn');
+                if (mainRefreshBtn) mainRefreshBtn.style.display = 'none';
+                setEl('sectionCount', '');
+                if (staffSubtabOdHistory && staffSubtabOdHistory.classList.contains('active')) {
+                    loadStaffOdHistory();
+                } else {
+                    loadMyStudents();
+                }
+                return;
             }
-            return;
         }
         // Restore refresh btn for all non-students tabs
         const mainRefreshBtn = document.getElementById('refreshBtn');
@@ -1842,24 +2237,25 @@ document.addEventListener('DOMContentLoaded', async () => {
         const chips = members.map(reg => {
             const isRejected = rejected.some(r => r.toLowerCase() === reg.toLowerCase());
             const isApproved = !isRejected && approved.some(r => r.toLowerCase() === reg.toLowerCase());
+            const gmList = od.groupMembers || od.GroupMembers || [];
+            const gm = Array.isArray(gmList) ? gmList.find(m => (m.registerNumber || m.RegisterNumber || '').toLowerCase() === reg.toLowerCase()) : null;
             const known = reg.toLowerCase() === (od.registerNumber || '').toLowerCase()
-                ? { name: od.studentName, department: od.department }
-                : lookupStudent(reg);
+                ? { name: od.studentName, department: od.department, section: od.section || od.Section || '', year: od.year ?? od.Year ?? '' }
+                : (gm || lookupStudent(reg));
 
-            // Highlight members belonging to THIS staff's own class — makes it
-            // obvious at a glance which students in a multi-section group OD
-            // are actually this staff's to decide on. The applicant's own
-            // department/section already lives directly on the OD record;
-            // every other member is resolved via the student lookup.
             const memberDept = reg.toLowerCase() === (od.registerNumber || '').toLowerCase()
                 ? (od.department || '')
                 : (known?.department || '');
             const memberSection = reg.toLowerCase() === (od.registerNumber || '').toLowerCase()
                 ? (od.section || od.Section || '')
                 : (known?.section || '');
+            const memberYear = reg.toLowerCase() === (od.registerNumber || '').toLowerCase()
+                ? (od.year ?? od.Year ?? '')
+                : (known?.year ?? '');
             const isMine = !isEventCoordinatorRole()
                 && memberDept.trim().toLowerCase() === (dept || '').trim().toLowerCase()
-                && memberSection.trim().toLowerCase() === (section || '').trim().toLowerCase();
+                && (!section || memberSection.trim().toLowerCase() === (section || '').trim().toLowerCase())
+                && (!year || !memberYear || String(memberYear) === String(year));
 
             const label = `${reg}${known?.name ? ' — ' + known.name : ''}${memberSection ? ` (Sec ${memberSection})` : ''}`;
 
@@ -2137,17 +2533,22 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
         if (!ok) return;
         try {
-            const res = await authFetch(`${API_BASE}/api/OdApply/${odId}/VerifyCertificate?registerNumber=${encodeURIComponent(registerNumber)}`, { method: 'PUT' });
+            const modeParam = isEventCoordinatorRole() ? '&mode=ec' : '&mode=class';
+            const res = await authFetch(`${API_BASE}/api/OdApply/${odId}/VerifyCertificate?registerNumber=${encodeURIComponent(registerNumber)}${modeParam}`, { method: 'PUT' });
             if (res.ok) {
                 showToast('success', 'Certificate marked as verified');
-                loadCertificates();
+                await loadODs();
             } else {
-                showToast('error', 'Failed to verify certificate');
+                const err = await res.json().catch(() => ({}));
+                showToast('error', err.message || 'Failed to verify certificate');
             }
         } catch (err) { console.error(err); showToast('error', 'Network error'); }
     };
 
+    const staffPendingActions = new Set();
     async function updateStatus(odId, status, overrideAck = false, overrideReason = '') {
+        if (staffPendingActions.has(odId)) return;
+        staffPendingActions.add(odId);
         try {
             let url = `${API_BASE}/api/Faculty/Approve/${odId}?status=${status}&staffId=${facultyId}`;
             if (overrideAck) {
@@ -2160,6 +2561,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const errData = await res.json().catch(() => null);
                 if (errData && errData.requiresOverride) {
                     const od = odsById[odId];
+                    staffPendingActions.delete(odId);
                     const ok = await promptOverrideDialog(errData.eventCoordinatorStatus || 'Pending', od?.eventCoordinatorName, status);
                     if (ok) {
                         await updateStatus(odId, status, true, lastModalRemarks);
@@ -2177,10 +2579,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                 if (data && data.emailStatus === 'failed') {
                     showToast('error', `Warning: HOD was not emailed — ${data.emailDetail || 'unknown error'}`);
                 }
-                // Update local state directly so card and modal badge update instantly
                 if (odsById[odId]) {
-                    odsById[odId].facultyStatus = status;
-                    if (data && data.facultyStatus) odsById[odId].facultyStatus = data.facultyStatus;
+                    odsById[odId].facultyStatus = (data && data.facultyStatus) ? data.facultyStatus : status;
                     if (data && data.staffOverrideUsed !== undefined) odsById[odId].staffOverrideUsed = data.staffOverrideUsed;
                 }
                 if (odDetailOverlay?.classList.contains('active')) {
@@ -2190,14 +2590,24 @@ document.addEventListener('DOMContentLoaded', async () => {
                         facBadge.textContent = status;
                     }
                 }
-                await loadODs();
+                deriveCertificatesFromODs();
+                updateCounts(allODs);
+                if (currentFilter !== 'certificates' && currentFilter !== 'analytics') {
+                    applyFilter(currentFilter);
+                }
+                loadODs();
             } else {
                 const errText = await res.text().catch(() => '');
                 let msg = errText;
                 try { const parsed = JSON.parse(errText); msg = parsed.message || errText; } catch {}
                 showToast('error', msg || 'Failed to update');
             }
-        } catch (err) { console.error(err); showToast('error', 'Network error'); }
+        } catch (err) {
+            console.error(err);
+            showToast('error', 'Network error');
+        } finally {
+            staffPendingActions.delete(odId);
+        }
     }
 
     // ── Group member menu toggle ──
@@ -2350,7 +2760,13 @@ document.addEventListener('DOMContentLoaded', async () => {
                                 course: s.course || null,
                                 year: s.year || null,
                                 section: s.section || null,
-                                addedBy: s.addedBy || s.AddedBy || null
+                                addedBy: s.addedBy || s.AddedBy || s.updatedByName || s.createdByName || null,
+                                createdByRole: s.createdByRole || s.CreatedByRole || null,
+                                createdById: s.createdById ?? s.CreatedById ?? null,
+                                createdByName: s.createdByName || s.CreatedByName || null,
+                                updatedByRole: s.updatedByRole || s.UpdatedByRole || null,
+                                updatedById: s.updatedById ?? s.UpdatedById ?? null,
+                                updatedByName: s.updatedByName || s.UpdatedByName || null
                             });
                         }
                     });
@@ -2389,25 +2805,22 @@ document.addEventListener('DOMContentLoaded', async () => {
             const grid = document.getElementById('calendarGrid');
             if (grid) grid.innerHTML = '<div class="dd-empty">Loading OD data...</div>';
             try {
-                const res = await authFetch(`${API_BASE}/api/OdApply?_=${Date.now()}`, { cache: 'no-store' });
+                const modeParam = isEventCoordinatorRole() ? 'mode=ec&' : '';
+                const res = await authFetch(`${API_BASE}/api/OdApply?${modeParam}_=${Date.now()}`, { cache: 'no-store' });
                 const all = res.ok ? await res.json() : [];
                 const myDept = (dept || '').trim().toLowerCase();
                 const mySec = (section || '').trim().toLowerCase();
                 const myYear = (year || '').trim();
 
-                // Staff Calendar Scoping: only show ODs relevant to this staff's assigned dept, year, section
-                calendarODs = all.filter(o => {
-                    const oDept = ((o.department ?? o.Department ?? '').trim().toLowerCase());
-                    if (myDept && oDept !== myDept) return false;
-
-                    const oSec = ((o.section ?? o.Section ?? '').trim().toLowerCase());
-                    if (mySec && oSec && oSec !== mySec) return false;
-
-                    const oYear = String(o.year ?? o.Year ?? '').trim();
-                    if (myYear && oYear && oYear !== myYear) return false;
-
-                    return true;
-                });
+                if (isEventCoordinatorRole()) {
+                    calendarODs = all;
+                } else {
+                    calendarODs = all.filter(o => {
+                        const oDept = ((o.department ?? o.Department ?? '').trim().toLowerCase());
+                        if (myDept && oDept !== myDept && !o.isGroupOd) return false;
+                        return true;
+                    });
+                }
             } catch (err) {
                 console.error('loadCalendarData error:', err);
                 calendarODs = [];
@@ -2481,9 +2894,15 @@ document.addEventListener('DOMContentLoaded', async () => {
             // Format date: DD-MM-YYYY
             const formattedDate = `${String(day).padStart(2, '0')}-${monStr}-${yearStr}`;
 
+            const editorLabel = specialDay
+                ? ((specialDay.updatedByName && specialDay.createdByName && specialDay.updatedByName !== specialDay.createdByName)
+                    ? `Edited by: ${specialDay.updatedByName} (Created by: ${specialDay.createdByName})`
+                    : (specialDay.updatedByName || specialDay.createdByName || specialDay.addedBy || ''))
+                : '';
+
             if (!isWorking || isHoliday) {
                 const tooltipText = isHoliday
-                    ? `Holiday: ${specialName} (${formattedDate})${isToday ? ' [Today]' : ''}`
+                    ? `Holiday: ${specialName} (${formattedDate})${editorLabel ? ' | ' + editorLabel : ''}${isToday ? ' [Today]' : ''}`
                     : wasEdited ? `Marked non-working${isToday ? ' [Today]' : ''}` : `Holiday / non-working day${isToday ? ' [Today]' : ''}`;
                 const extraClass = isHoliday ? ' cal-holiday' : '';
                 html += `<div class="calendar-day non-working${wasEdited ? ' cal-edited' : ''}${extraClass}${todayClass}" data-date="${dateStr}" title="${escHtml(tooltipText)}">
@@ -2499,7 +2918,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const appliedCount  = covering.length;
             const rejectedCount = covering.filter(isOdRowRejected).length;
             const hasActivity = appliedCount > 0;
-            const dayTitle = isExamination ? `Examination: ${specialName} (${formattedDate})${isToday ? ' [Today]' : ''}` : `${dateStr}${isToday ? ' [Today]' : ''}`;
+            const dayTitle = isExamination ? `Examination: ${specialName} (${formattedDate})${editorLabel ? ' | ' + editorLabel : ''}${isToday ? ' [Today]' : ''}` : `${dateStr}${isToday ? ' [Today]' : ''}`;
 
             html += `<div class="calendar-day working${wasEdited ? ' cal-edited' : ''}${examinationClass}${todayClass}" data-date="${dateStr}" title="${escHtml(dayTitle)}">
                         ${hasActivity ? '<span class="cal-dot"></span>' : ''}
@@ -2567,6 +2986,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     const dayDetailOverlay = document.getElementById('dayDetailOverlay');
     let dayDetailCurrentDate = null;
 
+    function canStaffManageSpecialDay(special) {
+        if (!special) return false;
+        return String(special.createdByRole || '').trim().toLowerCase() === 'staff'
+            && Number(special.createdById || 0) === Number(facultyId || 0);
+    }
+
     function openStaffDayDetail(dateStr) {
         dayDetailCurrentDate = dateStr;
         const staffCourse = (localStorage.getItem('userCategory') || localStorage.getItem('userCourse') || '').trim();
@@ -2605,12 +3030,23 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const listEl = document.getElementById('dayDetailList');
         if (listEl) {
+            const creator = special?.createdByName || '';
+            const editor = special?.updatedByName || special?.addedBy || '';
+            let attrHtml = '';
+            if (special && (creator || editor)) {
+                const parts = [];
+                if (creator) parts.push(`<strong>Created by:</strong> ${escHtml(creator)}`);
+                if (editor && editor !== creator) parts.push(`<strong>Last edited by:</strong> ${escHtml(editor)}`);
+                else if (editor && !creator) parts.push(`<strong>Added/Edited by:</strong> ${escHtml(editor)}`);
+                attrHtml = `<div class="dd-attribution">${parts.join(' &nbsp;|&nbsp; ')}</div>`;
+            }
+
             if (!covering.length) {
                 listEl.innerHTML = special
-                    ? `<div class="dd-empty">This date is marked as <strong>${escHtml(special.dayType)} (${escHtml(special.name)})</strong>.</div>`
+                    ? `<div class="dd-empty">This date is marked as <strong>${escHtml(special.dayType)} (${escHtml(special.name)})</strong>.${attrHtml}</div>`
                     : '<div class="dd-empty">No OD requests cover this date.</div>';
             } else {
-                listEl.innerHTML = covering.map(o => {
+                listEl.innerHTML = (attrHtml ? `<div class="dd-empty" style="margin-bottom:8px;">${attrHtml}</div>` : '') + covering.map(o => {
                     const event   = o.event ?? o.Event ?? 'OD';
                     const student = o.studentName ?? o.StudentName ?? '';
                     const reg     = o.registerNumber ?? o.RegisterNumber ?? '';
@@ -2636,19 +3072,17 @@ document.addEventListener('DOMContentLoaded', async () => {
         const actionsEl = document.getElementById('dayDetailActions');
         if (actionsEl) {
             if (special) {
-                actionsEl.innerHTML = `
-                    <div class="day-detail-action-group">
-                        <button type="button" class="day-detail-btn edit-btn" id="dayDetailEditSpecialBtn">
-                            Edit
-                        </button>
-                        <button type="button" class="day-detail-btn delete-btn" id="dayDetailDeleteSpecialBtn">
-                            Delete
-                        </button>
-                        <button type="button" class="day-detail-btn close-btn" id="dayDetailCloseSpecialBtn">
-                            Close
-                        </button>
-                    </div>
-                `;
+                const canManage = canStaffManageSpecialDay(special);
+                actionsEl.innerHTML = canManage
+                    ? `<div class="day-detail-action-group">
+                            <button type="button" class="day-detail-btn edit-btn" id="dayDetailEditSpecialBtn">Edit</button>
+                            <button type="button" class="day-detail-btn delete-btn" id="dayDetailDeleteSpecialBtn">Delete</button>
+                            <button type="button" class="day-detail-btn close-btn" id="dayDetailCloseSpecialBtn">Close</button>
+                       </div>`
+                    : `<div class="day-detail-action-group" style="justify-content:space-between;align-items:center;width:100%;">
+                            <span class="day-detail-readonly-note">Managed by ${escHtml(special.createdByName || special.updatedByName || special.addedBy || 'HOD / Another Coordinator')} (View Only)</span>
+                            <button type="button" class="day-detail-btn close-btn" id="dayDetailCloseSpecialBtn">Close</button>
+                       </div>`;
             } else {
                 actionsEl.innerHTML = `
                     <button type="button" class="dd-cal-action-btn dd-add-btn" id="dayDetailAddSpecialBtn">
@@ -3049,7 +3483,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     async function loadMyStudents() {
         const tbody = document.getElementById('studentsTableBody');
         const sub = document.getElementById('studentsSubtitle');
-        if (sub) sub.textContent = `Department: ${dept || '-'} | Section: ${section || 'All'}`;
+        const yrDisplay = year ? `${year}${getOrdinal(parseInt(year, 10) || 0)} Year` : 'All Years';
+        if (sub) sub.textContent = `Department: ${dept || '-'} | Year: ${yrDisplay} | Section: ${section || 'All'}`;
         if (tbody) tbody.innerHTML = '<tr><td colspan="7" class="table-empty">Loading students...</td></tr>';
 
         try {
@@ -3259,29 +3694,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     window.addEventListener('themechange', () => {
-        if (odTrendChartInst && document.getElementById('analyticsView')?.style.display !== 'none') {
+        if (document.getElementById('analyticsView')?.style.display !== 'none') {
             loadAnalytics();
         }
     });
 
     await syncStaffProfile();
-    loadODs();
-    loadStudentLookup();
-    if (!isEventCoordinatorRole()) {
-        // Load the certificates badge count in the background too, so it's ready before the tab is clicked
-        loadCertificates();
-        initReportSearch();
-        // Preload my students count for badge
-        (async () => {
-            try {
-                const url = `${API_BASE}/api/Student/BySection?department=${encodeURIComponent(dept)}` +
-                            `${section ? `&section=${encodeURIComponent(section)}` : ''}&_=${Date.now()}`;
-                const res = await authFetch(url, { cache: 'no-store' });
-                if (res.ok) {
-                    const data = await res.json();
-                    setEl('studentsCount', data.length);
-                }
-            } catch {}
-        })();
-    }
+    await Promise.all([
+        loadODs(),
+        loadStudentLookup()
+    ]);
+    initReportSearch();
 });

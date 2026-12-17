@@ -159,6 +159,18 @@
                 <span class="mobile-title">Staff Dashboard</span>
             </div>
 
+            <!-- Dual-Role Dashboard Switcher (only rendered when Staff has BOTH Class Coordinator & Event Coordinator assignments) -->
+            <div class="staff-role-tabs-bar" id="staffRoleTabsBar" style="display:none;">
+                <button type="button" class="staff-role-tab-btn active" id="roleTabClass" data-role-tab="class">
+                    <span>Class Coordinator Dashboard</span>
+                    <small id="roleTabClassSub">Class Section</small>
+                </button>
+                <button type="button" class="staff-role-tab-btn" id="roleTabEvent" data-role-tab="event">
+                    <span>Coordination Acknowledgement</span>
+                    <small id="roleTabEventSub">Competition Type</small>
+                </button>
+            </div>
+
             <!-- Teacher Info Header -->
             <header class="teacher-header" id="teacherHeader">
                 <div class="header-top">
@@ -392,6 +404,130 @@
 
             <!-- Analytics / Reports View -->
             <div class="analytics-view" id="analyticsView" style="display:none">
+                <!-- Event Coordinator Analytics Section (visible in Event Coordinator / Coordination Acknowledgement mode) -->
+                <div id="ecAnalyticsContainer" style="display:none;">
+                    <div class="ec-analytics-header-bar">
+                        <div class="ec-analytics-title-wrap">
+                            <h3 id="ecAnalyticsTitle">Competition Analytics</h3>
+                            <p id="ecAnalyticsSubtitle" class="ec-analytics-sub">Department &amp; Assigned Competition Analytics</p>
+                        </div>
+                        <div class="ec-analytics-filters">
+                            <div class="filter-group">
+                                <label for="ecFilterAcademicYear">Academic Year</label>
+                                <select id="ecFilterAcademicYear" class="analytics-filter-select">
+                                    <option value="">All Academic Years</option>
+                                </select>
+                            </div>
+                            <div class="filter-group">
+                                <label for="ecFilterStudentYear">Student Year</label>
+                                <select id="ecFilterStudentYear" class="analytics-filter-select">
+                                    <option value="">All Years</option>
+                                    <option value="1">1st Year</option>
+                                    <option value="2">2nd Year</option>
+                                    <option value="3">3rd Year</option>
+                                    <option value="4">4th Year</option>
+                                </select>
+                            </div>
+                            <div class="filter-group">
+                                <label for="ecFilterSection">Section</label>
+                                <select id="ecFilterSection" class="analytics-filter-select">
+                                    <option value="">All Sections</option>
+                                </select>
+                            </div>
+                            <div class="filter-group">
+                                <label for="ecFilterEvent">Event / Competition</label>
+                                <select id="ecFilterEvent" class="analytics-filter-select">
+                                    <option value="">All Events</option>
+                                </select>
+                            </div>
+                            <button type="button" class="btn-secondary analytics-filter-reset" id="ecFilterReset">Reset</button>
+                        </div>
+                    </div>
+
+                    <div class="ec-kpi-grid" id="ecKpiGrid">
+                        <div class="ec-kpi-card"><span class="ec-kpi-label">Total Competition ODs</span><strong class="ec-kpi-value" id="ecKpiTotal">0</strong></div>
+                        <div class="ec-kpi-card kpi-approved"><span class="ec-kpi-label">Approved</span><strong class="ec-kpi-value" id="ecKpiApproved">0</strong></div>
+                        <div class="ec-kpi-card kpi-rejected"><span class="ec-kpi-label">Rejected</span><strong class="ec-kpi-value" id="ecKpiRejected">0</strong></div>
+                        <div class="ec-kpi-card kpi-pending"><span class="ec-kpi-label">Pending</span><strong class="ec-kpi-value" id="ecKpiPending">0</strong></div>
+                        <div class="ec-kpi-card"><span class="ec-kpi-label">EC Ack Approved / Rejected / Pending</span><strong class="ec-kpi-value ec-kpi-subvals" id="ecKpiAckSplit">0 / 0 / 0</strong></div>
+                        <div class="ec-kpi-card"><span class="ec-kpi-label">Certificates (Uploaded / Verified)</span><strong class="ec-kpi-value ec-kpi-subvals" id="ecKpiCerts">0 / 0</strong></div>
+                    </div>
+
+                    <div class="analytics-four-grid ec-charts-grid">
+                        <div class="chart-card analytics-box">
+                            <div class="chart-card-header">
+                                <h3>Acknowledgement &amp; Final Status</h3>
+                                <span class="chart-badge" id="ecChartAckBadge">0 ODs</span>
+                            </div>
+                            <div class="chart-canvas-wrap">
+                                <canvas id="ecAckStatusChart"></canvas>
+                            </div>
+                        </div>
+                        <div class="chart-card analytics-box">
+                            <div class="chart-card-header">
+                                <h3>Event-wise Participation</h3>
+                                <span class="chart-badge" id="ecChartEventsBadge">0 Events</span>
+                            </div>
+                            <div class="chart-canvas-wrap">
+                                <canvas id="ecEventsChart"></canvas>
+                            </div>
+                        </div>
+                        <div class="chart-card analytics-box">
+                            <div class="chart-card-header">
+                                <h3>Year &amp; Section Breakdown</h3>
+                                <span class="chart-badge" id="ecChartBreakdownBadge">Scoped</span>
+                            </div>
+                            <div class="chart-canvas-wrap">
+                                <canvas id="ecYearSectionChart"></canvas>
+                            </div>
+                        </div>
+                        <div class="chart-card analytics-box">
+                            <div class="chart-card-header">
+                                <h3>Event-wise Summary</h3>
+                                <span class="chart-badge" id="ecEventTableBadge">0</span>
+                            </div>
+                            <div class="ec-mini-table-wrap">
+                                <table class="analytics-table ec-mini-table">
+                                    <thead>
+                                        <tr><th>Event</th><th>Participants</th></tr>
+                                    </thead>
+                                    <tbody id="ecEventWiseBody">
+                                        <tr><td colspan="2" class="table-empty">No events found.</td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="analytics-table-card" style="margin-bottom:20px;">
+                        <div class="chart-card-header">
+                            <h3>Competition Student Participation &amp; Certificate Status</h3>
+                            <span class="chart-badge" id="ecParticipantsBadge">0 records</span>
+                        </div>
+                        <div class="table-scroll">
+                            <table class="analytics-table">
+                                <thead>
+                                    <tr>
+                                        <th>Student Name</th>
+                                        <th>Register No.</th>
+                                        <th>Section</th>
+                                        <th>Event</th>
+                                        <th>Venue / College</th>
+                                        <th>Dates</th>
+                                        <th>Result / Status</th>
+                                        <th>Verified</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="ecStudentParticipationBody">
+                                    <tr><td colspan="8" class="table-empty">No participation records found.</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Standard Class Coordinator Analytics Section -->
+                <div id="staffAnalyticsStandard">
                 <!-- Analytics Class Info Banner -->
                 <div class="analytics-class-banner" id="analyticsClassBanner">
                     <span id="analyticsClassInfo">Loading class info...</span>
@@ -448,6 +584,7 @@
                             </div>
                         </div>
                     </div>
+                </div>
                 </div>
 
                 <!-- 4th Box: OD Student / Report Search -->

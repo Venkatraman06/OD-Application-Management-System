@@ -113,10 +113,10 @@ namespace OnlineOD.Controllers
                     var targetDept = (od.department ?? "").Trim().ToLower();
                     var normalizedInvolved = involvedSections.Select(NormalizeSection).Where(s => !string.IsNullOrEmpty(s)).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-                    var allStaff = await _staffService.GetAllStaffAsync();
+                    var allStaff = await _staffService.GetAllStaffSummaryAsync();
                     var matchingClassStaff = allStaff.Where(s =>
                         s.IsActive &&
-                        s.StaffRole != "Event Coordinator" &&
+                        s.HasClassCoordinatorRole &&
                         s.Department != null &&
                         s.Department.Trim().ToLower() == targetDept &&
                         !string.IsNullOrEmpty(s.Email) &&
@@ -201,7 +201,7 @@ namespace OnlineOD.Controllers
                 {
                     try
                     {
-                        var hods = await _hodService.GetAllHodAsync();
+                        var hods = await _hodService.GetAllHodSummaryAsync();
                         var hod = hods.FirstOrDefault(h =>
                             h.Department != null &&
                             h.Department.Trim().ToLower() == (od.department ?? "").Trim().ToLower());

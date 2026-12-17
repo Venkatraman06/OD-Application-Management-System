@@ -5,7 +5,9 @@ namespace OnlineOD.Service
     public interface IStaffService
     {
         Task<List<Staff>> GetAllStaffAsync();
-        Task<Staff> GetStaffByIdAsync(int id);
+        Task<List<Staff>> GetAllStaffSummaryAsync();
+        Task<Staff?> GetStaffByIdAsync(int id);
+        Task<Staff?> GetStaffAuthInfoAsync(int id);
         Task<Staff> AddStaffAsync(Staff staff);
         Task<Staff> UpdateStaffAsync(Staff staff);
         Task<bool> DeleteStaffAsync(int id);

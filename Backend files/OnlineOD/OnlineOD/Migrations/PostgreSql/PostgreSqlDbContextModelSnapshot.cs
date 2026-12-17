@@ -402,9 +402,15 @@ namespace OnlineOD.Migrations.PostgreSql
 
                     b.HasKey("OdId");
 
+                    b.HasIndex("AppliedDate");
+
                     b.HasIndex("CompetitionTypeId");
 
+                    b.HasIndex("EventCoordinatorId");
+
                     b.HasIndex("EventCoordinatorStatus");
+
+                    b.HasIndex("StudentId");
 
                     b.ToTable("OdApplies");
                 });
@@ -437,6 +443,8 @@ namespace OnlineOD.Migrations.PostgreSql
                         .HasColumnType("text");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("OdId");
 
                     b.ToTable("OdCertificates");
                 });
@@ -588,6 +596,8 @@ namespace OnlineOD.Migrations.PostgreSql
 
                     b.HasKey("StudentId");
 
+                    b.HasIndex("Year");
+
                     b.ToTable("Students");
                 });
 
@@ -626,6 +636,17 @@ namespace OnlineOD.Migrations.PostgreSql
                     b.Property<string>("Course")
                         .HasColumnType("text");
 
+                    b.Property<int?>("CreatedById")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("CreatedByName")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<string>("CreatedByRole")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
                     b.Property<string>("Date")
                         .IsRequired()
                         .HasColumnType("text");
@@ -648,10 +669,25 @@ namespace OnlineOD.Migrations.PostgreSql
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int?>("UpdatedById")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("UpdatedByName")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<string>("UpdatedByRole")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
                     b.Property<int?>("Year")
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CreatedById");
+
+                    b.HasIndex("Year");
 
                     b.ToTable("WorkingDayOverrides");
                 });

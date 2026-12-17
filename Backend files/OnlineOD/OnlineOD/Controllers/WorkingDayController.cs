@@ -39,7 +39,11 @@ namespace OnlineOD.Controllers
                     var staffIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
                     if (int.TryParse(staffIdClaim, out var staffId))
                     {
-                        var staff = await _context.Staffs.FindAsync(staffId);
+                        var staff = await _context.Staffs
+                            .AsNoTracking()
+                            .Where(s => s.StaffId == staffId)
+                            .Select(s => new { s.Department, s.Year, s.Section, s.Category })
+                            .FirstOrDefaultAsync();
                         if (staff != null)
                         {
                             cleanDept = staff.Department;
@@ -54,7 +58,11 @@ namespace OnlineOD.Controllers
                     var hodIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
                     if (int.TryParse(hodIdClaim, out var hodId))
                     {
-                        var hod = await _context.Hods.FindAsync(hodId);
+                        var hod = await _context.Hods
+                            .AsNoTracking()
+                            .Where(h => h.HodId == hodId)
+                            .Select(h => new { h.Department })
+                            .FirstOrDefaultAsync();
                         if (hod != null)
                         {
                             cleanDept = hod.Department;
@@ -66,7 +74,11 @@ namespace OnlineOD.Controllers
                     var studentIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
                     if (int.TryParse(studentIdClaim, out var studentId))
                     {
-                        var student = await _context.Students.FindAsync(studentId);
+                        var student = await _context.Students
+                            .AsNoTracking()
+                            .Where(s => s.StudentId == studentId)
+                            .Select(s => new { s.Department, s.Year, s.Section, s.Category })
+                            .FirstOrDefaultAsync();
                         if (student != null)
                         {
                             cleanDept = student.Department;
@@ -107,27 +119,13 @@ namespace OnlineOD.Controllers
                 .OrderBy(o => o.Date)
                 .ToListAsync();
 
-            var staffList = await _context.Staffs.AsNoTracking().Where(s => s.IsActive).ToListAsync();
-            var hodList = await _context.Hods.AsNoTracking().Where(h => h.IsActive).ToListAsync();
-
             var specialDays = overrides
                 .Where(o => !string.IsNullOrEmpty(o.DayType) || !string.IsNullOrEmpty(o.Name) || !o.IsWorking)
                 .Select(o =>
                 {
-                    var matchedStaff = staffList.FirstOrDefault(s =>
-                        (!string.IsNullOrEmpty(o.Department) && (s.Department.ToLower() == o.Department.ToLower() || s.Department.ToLower().Contains(o.Department.ToLower()) || o.Department.ToLower().Contains(s.Department.ToLower()))) &&
-                        (!o.Year.HasValue || o.Year == 0 || s.Year == o.Year) &&
-                        (string.IsNullOrEmpty(o.Section) || o.Section == "All" || string.Equals(s.Section, o.Section, StringComparison.OrdinalIgnoreCase)) &&
-                        (string.IsNullOrEmpty(o.Course) || string.Equals(s.Category, o.Course, StringComparison.OrdinalIgnoreCase))
-                    );
-                    if (matchedStaff == null && !string.IsNullOrEmpty(o.Department))
-                    {
-                        matchedStaff = staffList.FirstOrDefault(s => s.Department.ToLower() == o.Department.ToLower() || s.Department.ToLower().Contains(o.Department.ToLower()) || o.Department.ToLower().Contains(s.Department.ToLower()));
-                    }
-
-                    var matchedHod = (matchedStaff == null && !string.IsNullOrEmpty(o.Department))
-                        ? hodList.FirstOrDefault(h => h.Department.ToLower() == o.Department.ToLower() || h.Department.ToLower().Contains(o.Department.ToLower()) || o.Department.ToLower().Contains(h.Department.ToLower()))
-                        : null;
+                    var latestEditor = !string.IsNullOrWhiteSpace(o.UpdatedByName)
+                        ? o.UpdatedByName
+                        : (!string.IsNullOrWhiteSpace(o.CreatedByName) ? o.CreatedByName : null);
 
                     return new SpecialDayItem
                     {
@@ -139,7 +137,13 @@ namespace OnlineOD.Controllers
                         Course = o.Course,
                         Year = o.Year,
                         Section = o.Section,
-                        AddedBy = matchedStaff?.Name ?? matchedHod?.Name ?? "Staff"
+                        AddedBy = latestEditor ?? "System",
+                        CreatedByRole = o.CreatedByRole,
+                        CreatedById = o.CreatedById,
+                        CreatedByName = o.CreatedByName,
+                        UpdatedByRole = o.UpdatedByRole,
+                        UpdatedById = o.UpdatedById,
+                        UpdatedByName = o.UpdatedByName
                     };
                 }).ToList();
 
@@ -222,18 +226,12 @@ namespace OnlineOD.Controllers
             }
 
             var dbOverrides = await q.OrderBy(o => o.Date).ToListAsync();
-            var staffListCheck = await _context.Staffs.AsNoTracking().Where(s => s.IsActive).ToListAsync();
             var list = dbOverrides.Select(o =>
             {
-                var matchedStaff = staffListCheck.FirstOrDefault(s =>
-                    (!string.IsNullOrEmpty(o.Department) && (s.Department == o.Department || s.Department.Contains(o.Department) || o.Department.Contains(s.Department))) &&
-                    (!o.Year.HasValue || o.Year == 0 || s.Year == o.Year) &&
-                    (string.IsNullOrEmpty(o.Section) || o.Section == "All" || s.Section == o.Section)
-                );
-                if (matchedStaff == null && !string.IsNullOrEmpty(o.Department))
-                {
-                    matchedStaff = staffListCheck.FirstOrDefault(s => s.Department == o.Department || s.Department.Contains(o.Department) || o.Department.Contains(s.Department));
-                }
+                var latestEditor = !string.IsNullOrWhiteSpace(o.UpdatedByName)
+                    ? o.UpdatedByName
+                    : (!string.IsNullOrWhiteSpace(o.CreatedByName) ? o.CreatedByName : null);
+
                 return new SpecialDayItem
                 {
                     Id = o.Id,
@@ -244,7 +242,13 @@ namespace OnlineOD.Controllers
                     Course = o.Course,
                     Year = o.Year,
                     Section = o.Section,
-                    AddedBy = matchedStaff?.Name ?? "Staff"
+                    AddedBy = latestEditor ?? "System",
+                    CreatedByRole = o.CreatedByRole,
+                    CreatedById = o.CreatedById,
+                    CreatedByName = o.CreatedByName,
+                    UpdatedByRole = o.UpdatedByRole,
+                    UpdatedById = o.UpdatedById,
+                    UpdatedByName = o.UpdatedByName
                 };
             }).ToList();
 
@@ -261,6 +265,12 @@ namespace OnlineOD.Controllers
             });
         }
 
+        // Helper: checks if an authenticated Staff member owns a given WorkingDayOverride record.
+        private static bool StaffOwnsEntry(WorkingDayOverride o, int authStaffId) =>
+            string.Equals(o.CreatedByRole, "Staff", StringComparison.OrdinalIgnoreCase) &&
+            o.CreatedById.HasValue &&
+            o.CreatedById.Value == authStaffId;
+
         // PUT /api/WorkingDay/{date}
         // Body: { "isWorking": true|false, "dayType": "Holiday"|"Examination", "name": "...", "department": "...", "year": 1, "section": "A" }
         [Authorize(Roles = "Staff,HOD,Admin")]
@@ -270,13 +280,21 @@ namespace OnlineOD.Controllers
             if (string.IsNullOrWhiteSpace(date))
                 return BadRequest(new { message = "Date is required." });
 
+            string actorRole = "Admin";
+            int? actorId = null;
+            string actorName = "Admin";
+
             if (User.IsInRole("Staff"))
             {
                 var staffIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
                 if (string.IsNullOrEmpty(staffIdClaim) || !int.TryParse(staffIdClaim, out var authStaffId) || authStaffId <= 0)
                     return Unauthorized(new { message = "Invalid or missing staff authentication token." });
 
-                var authStaff = await _context.Staffs.FindAsync(authStaffId);
+                var authStaff = await _context.Staffs
+                    .AsNoTracking()
+                    .Where(s => s.StaffId == authStaffId)
+                    .Select(s => new { s.StaffId, s.Name, s.Department, s.Year, s.Section, s.Category, s.IsActive })
+                    .FirstOrDefaultAsync();
                 if (authStaff == null || !authStaff.IsActive)
                     return StatusCode(403, new { message = "Your staff account has been deactivated." });
 
@@ -284,6 +302,9 @@ namespace OnlineOD.Controllers
                 dto.Year = authStaff.Year;
                 dto.Section = authStaff.Section;
                 dto.Course = authStaff.Category ?? "UG";
+                actorRole = "Staff";
+                actorId = authStaff.StaffId;
+                actorName = authStaff.Name;
             }
             else if (User.IsInRole("HOD"))
             {
@@ -291,12 +312,19 @@ namespace OnlineOD.Controllers
                 if (string.IsNullOrEmpty(hodIdClaim) || !int.TryParse(hodIdClaim, out var authHodId) || authHodId <= 0)
                     return Unauthorized(new { message = "Invalid or missing HOD authentication token." });
 
-                var authHod = await _context.Hods.FindAsync(authHodId);
+                var authHod = await _context.Hods
+                    .AsNoTracking()
+                    .Where(h => h.HodId == authHodId)
+                    .Select(h => new { h.HodId, h.Name, h.Department, h.Category, h.IsActive })
+                    .FirstOrDefaultAsync();
                 if (authHod == null || !authHod.IsActive)
                     return StatusCode(403, new { message = "HOD account not found or deactivated." });
 
                 dto.Department = authHod.Department;
                 dto.Course = authHod.Category ?? "UG";
+                actorRole = "HOD";
+                actorId = authHod.HodId;
+                actorName = authHod.Name;
             }
 
             bool isWorking = dto.IsWorking ?? (!string.Equals(dto.DayType, "Holiday", StringComparison.OrdinalIgnoreCase));
@@ -329,14 +357,26 @@ namespace OnlineOD.Controllers
                     Course = cleanCourse,
                     Year = cleanYear,
                     Section = cleanSec,
+                    CreatedByRole = actorRole,
+                    CreatedById = actorId,
+                    CreatedByName = actorName,
+                    UpdatedByRole = actorRole,
+                    UpdatedById = actorId,
+                    UpdatedByName = actorName,
                     UpdatedAt = DateTime.Now
                 };
                 _context.WorkingDayOverrides.Add(record);
                 await _context.SaveChangesAsync();
-                WorkingDaysCalendar.ApplyOverride(normalized, isWorking, dto.DayType, dto.Name, cleanDept, cleanCourse, cleanYear, cleanSec, record.Id);
+                WorkingDaysCalendar.ApplyOverride(normalized, isWorking, dto.DayType, dto.Name, cleanDept, cleanCourse, cleanYear, cleanSec, record.Id, actorName,
+                    record.CreatedByRole, record.CreatedById, record.CreatedByName, record.UpdatedByRole, record.UpdatedById, record.UpdatedByName);
             }
             else
             {
+                if (actorRole == "Staff" && actorId.HasValue && !StaffOwnsEntry(existing, actorId.Value))
+                {
+                    return StatusCode(403, new { message = "You can only edit calendar entries that you created." });
+                }
+
                 existing.IsWorking = isWorking;
                 existing.DayType = dto.DayType;
                 existing.Name = dto.Name;
@@ -344,12 +384,16 @@ namespace OnlineOD.Controllers
                 existing.Course = cleanCourse;
                 existing.Year = cleanYear;
                 existing.Section = cleanSec;
+                existing.UpdatedByRole = actorRole;
+                existing.UpdatedById = actorId;
+                existing.UpdatedByName = actorName;
                 existing.UpdatedAt = DateTime.Now;
                 await _context.SaveChangesAsync();
-                WorkingDaysCalendar.ApplyOverride(normalized, isWorking, dto.DayType, dto.Name, cleanDept, cleanCourse, cleanYear, cleanSec, existing.Id);
+                WorkingDaysCalendar.ApplyOverride(normalized, isWorking, dto.DayType, dto.Name, cleanDept, cleanCourse, cleanYear, cleanSec, existing.Id, actorName,
+                    existing.CreatedByRole, existing.CreatedById, existing.CreatedByName, existing.UpdatedByRole, existing.UpdatedById, existing.UpdatedByName);
             }
 
-            return Ok(new { date = normalized, isWorking, dayType = dto.DayType, name = dto.Name });
+            return Ok(new { date = normalized, isWorking, dayType = dto.DayType, name = dto.Name, updatedByName = actorName, updatedByRole = actorRole });
         }
 
         // DELETE /api/WorkingDay/{date}
@@ -393,7 +437,9 @@ namespace OnlineOD.Controllers
             if (start.Date > end.Date)
                 return BadRequest(new { message = "End Date must be greater than or equal to From Date." });
 
-            string creatorName = "Staff";
+            string actorRole = "Admin";
+            int? actorId = null;
+            string actorName = "Admin";
 
             if (User.IsInRole("Staff"))
             {
@@ -401,7 +447,11 @@ namespace OnlineOD.Controllers
                 if (string.IsNullOrEmpty(staffIdClaim) || !int.TryParse(staffIdClaim, out var authStaffId) || authStaffId <= 0)
                     return Unauthorized(new { message = "Invalid or missing staff authentication token." });
 
-                var authStaff = await _context.Staffs.FindAsync(authStaffId);
+                var authStaff = await _context.Staffs
+                    .AsNoTracking()
+                    .Where(s => s.StaffId == authStaffId)
+                    .Select(s => new { s.StaffId, s.Name, s.Department, s.Year, s.Section, s.Category, s.IsActive })
+                    .FirstOrDefaultAsync();
                 if (authStaff == null || !authStaff.IsActive)
                     return StatusCode(403, new { message = "Your staff account has been deactivated." });
 
@@ -409,7 +459,9 @@ namespace OnlineOD.Controllers
                 dto.Year = authStaff.Year;
                 dto.Section = authStaff.Section;
                 dto.Course = authStaff.Category ?? "UG";
-                creatorName = authStaff.Name;
+                actorRole = "Staff";
+                actorId = authStaff.StaffId;
+                actorName = authStaff.Name;
             }
             else if (User.IsInRole("HOD"))
             {
@@ -417,17 +469,25 @@ namespace OnlineOD.Controllers
                 if (string.IsNullOrEmpty(hodIdClaim) || !int.TryParse(hodIdClaim, out var authHodId) || authHodId <= 0)
                     return Unauthorized(new { message = "Invalid or missing HOD authentication token." });
 
-                var authHod = await _context.Hods.FindAsync(authHodId);
+                var authHod = await _context.Hods
+                    .AsNoTracking()
+                    .Where(h => h.HodId == authHodId)
+                    .Select(h => new { h.HodId, h.Name, h.Department, h.Category, h.IsActive })
+                    .FirstOrDefaultAsync();
                 if (authHod == null || !authHod.IsActive)
                     return StatusCode(403, new { message = "HOD account not found or deactivated." });
 
                 dto.Department = authHod.Department;
                 dto.Course = authHod.Category ?? "UG";
-                creatorName = authHod.Name;
+                actorRole = "HOD";
+                actorId = authHod.HodId;
+                actorName = authHod.Name;
             }
             else
             {
-                creatorName = !string.IsNullOrWhiteSpace(dto.AddedBy) ? dto.AddedBy.Trim() : (!string.IsNullOrWhiteSpace(dto.StaffName) ? dto.StaffName.Trim() : "Admin");
+                var adminIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                if (int.TryParse(adminIdClaim, out var authAdminId)) actorId = authAdminId;
+                actorName = "Admin";
             }
 
             bool isWorking = dto.IsWorking ?? (!dayType.Equals("Holiday", StringComparison.OrdinalIgnoreCase));
@@ -436,36 +496,89 @@ namespace OnlineOD.Controllers
             var cleanSec = string.IsNullOrWhiteSpace(dto.Section) || dto.Section.Equals("All", StringComparison.OrdinalIgnoreCase) ? null : dto.Section.Trim();
             var cleanYear = (dto.Year.HasValue && dto.Year.Value > 0) ? dto.Year.Value : (int?)null;
 
-            // If an original name or date was provided during edit, remove prior range if changed
-            if (!string.IsNullOrWhiteSpace(dto.OriginalName) && (!string.Equals(dto.OriginalName, name, StringComparison.OrdinalIgnoreCase) ||
-                (dto.OriginalFromDate != null && dto.OriginalFromDate != dto.FromDate) ||
-                (dto.OriginalToDate != null && dto.OriginalToDate != dto.ToDate)))
-            {
-                var oldRecords = await _context.WorkingDayOverrides.Where(o =>
-                    o.Name == dto.OriginalName &&
-                    (cleanDept == null || o.Department == cleanDept) &&
-                    (cleanYear == null || o.Year == cleanYear) &&
-                    (cleanSec == null || o.Section == cleanSec)).ToListAsync();
+            // Track original creator identity when HOD/Staff edits an existing range whose name/dates changed
+            string? preservedCreatorRole = null;
+            int? preservedCreatorId = null;
+            string? preservedCreatorName = null;
 
+            bool isRangeEdit = !string.IsNullOrWhiteSpace(dto.OriginalName) && (!string.Equals(dto.OriginalName, name, StringComparison.OrdinalIgnoreCase) ||
+                (dto.OriginalFromDate != null && dto.OriginalFromDate != dto.FromDate) ||
+                (dto.OriginalToDate != null && dto.OriginalToDate != dto.ToDate));
+
+            if (isRangeEdit)
+            {
+                var oldQuery = _context.WorkingDayOverrides.Where(o =>
+                    o.Name == dto.OriginalName &&
+                    (cleanDept == null || o.Department == cleanDept));
+
+                if (actorRole == "Staff")
+                {
+                    oldQuery = oldQuery.Where(o =>
+                        (cleanYear == null || o.Year == null || o.Year == 0 || o.Year == cleanYear) &&
+                        (cleanSec == null || o.Section == null || o.Section == "" || o.Section == "All" || o.Section == cleanSec));
+                }
+
+                if (!string.IsNullOrWhiteSpace(dto.OriginalFromDate) && !string.IsNullOrWhiteSpace(dto.OriginalToDate))
+                {
+                    oldQuery = oldQuery.Where(o => string.Compare(o.Date, dto.OriginalFromDate) >= 0 && string.Compare(o.Date, dto.OriginalToDate) <= 0);
+                }
+
+                var oldRecords = await oldQuery.ToListAsync();
                 if (oldRecords.Count > 0)
                 {
+                    if (actorRole == "Staff" && actorId.HasValue && oldRecords.Any(o => !StaffOwnsEntry(o, actorId.Value)))
+                    {
+                        return StatusCode(403, new { message = "You can only edit calendar entries that you created." });
+                    }
+
+                    var firstOld = oldRecords.FirstOrDefault(o => !string.IsNullOrWhiteSpace(o.CreatedByName));
+                    if (firstOld != null)
+                    {
+                        preservedCreatorRole = firstOld.CreatedByRole;
+                        preservedCreatorId = firstOld.CreatedById;
+                        preservedCreatorName = firstOld.CreatedByName;
+                    }
+
                     _context.WorkingDayOverrides.RemoveRange(oldRecords);
                 }
             }
 
-            var curr = start.Date;
-            var recordsToApply = new List<WorkingDayOverride>();
-
-            while (curr <= end.Date)
+            // Collect dates in range once and fetch existing records in 1 query (instead of 1 query per day)
+            var rangeDates = new List<string>();
+            for (var curr = start.Date; curr <= end.Date; curr = curr.AddDays(1))
             {
-                var dateStr = curr.ToString("yyyy-MM-dd");
+                rangeDates.Add(curr.ToString("yyyy-MM-dd"));
+            }
 
-                var existing = await _context.WorkingDayOverrides.FirstOrDefaultAsync(o =>
-                    o.Date == dateStr &&
-                    (cleanDept == null || o.Department == cleanDept) &&
+            var existingInRangeQuery = _context.WorkingDayOverrides.Where(o =>
+                rangeDates.Contains(o.Date) &&
+                (cleanDept == null || o.Department == cleanDept) &&
+                o.Name == name);
+
+            if (actorRole == "Staff")
+            {
+                existingInRangeQuery = existingInRangeQuery.Where(o =>
+                    (cleanYear == null || o.Year == null || o.Year == 0 || o.Year == cleanYear) &&
+                    (cleanSec == null || o.Section == null || o.Section == "" || o.Section == "All" || o.Section == cleanSec));
+            }
+            else if (cleanYear.HasValue || cleanSec != null)
+            {
+                existingInRangeQuery = existingInRangeQuery.Where(o =>
                     (cleanYear == null || o.Year == cleanYear) &&
-                    (cleanSec == null || o.Section == cleanSec) &&
-                    o.Name == name);
+                    (cleanSec == null || o.Section == cleanSec));
+            }
+
+            var existingInRange = await existingInRangeQuery.ToListAsync();
+
+            if (actorRole == "Staff" && actorId.HasValue && existingInRange.Any(o => !StaffOwnsEntry(o, actorId.Value)))
+            {
+                return StatusCode(403, new { message = "You can only edit calendar entries that you created." });
+            }
+
+            var recordsToApply = new List<WorkingDayOverride>();
+            foreach (var dateStr in rangeDates)
+            {
+                var existing = existingInRange.FirstOrDefault(o => o.Date == dateStr);
 
                 if (existing == null)
                 {
@@ -479,6 +592,12 @@ namespace OnlineOD.Controllers
                         Course = cleanCourse,
                         Year = cleanYear,
                         Section = cleanSec,
+                        CreatedByRole = preservedCreatorRole ?? actorRole,
+                        CreatedById = preservedCreatorId ?? actorId,
+                        CreatedByName = preservedCreatorName ?? actorName,
+                        UpdatedByRole = actorRole,
+                        UpdatedById = actorId,
+                        UpdatedByName = actorName,
                         UpdatedAt = DateTime.Now
                     };
                     _context.WorkingDayOverrides.Add(record);
@@ -486,6 +605,12 @@ namespace OnlineOD.Controllers
                 }
                 else
                 {
+                    if (string.IsNullOrWhiteSpace(existing.CreatedByName))
+                    {
+                        existing.CreatedByRole = preservedCreatorRole ?? actorRole;
+                        existing.CreatedById = preservedCreatorId ?? actorId;
+                        existing.CreatedByName = preservedCreatorName ?? actorName;
+                    }
                     existing.IsWorking = isWorking;
                     existing.DayType = dayType;
                     existing.Name = name;
@@ -493,19 +618,29 @@ namespace OnlineOD.Controllers
                     existing.Course = cleanCourse;
                     existing.Year = cleanYear;
                     existing.Section = cleanSec;
+                    existing.UpdatedByRole = actorRole;
+                    existing.UpdatedById = actorId;
+                    existing.UpdatedByName = actorName;
                     existing.UpdatedAt = DateTime.Now;
                     recordsToApply.Add(existing);
                 }
-                curr = curr.AddDays(1);
             }
 
             await _context.SaveChangesAsync();
 
-            // Apply to live memory with assigned Ids and creator name
-            foreach (var rec in recordsToApply)
+            if (isRangeEdit)
             {
-                WorkingDaysCalendar.ApplyOverride(rec.Date, rec.IsWorking, rec.DayType, rec.Name,
-                    rec.Department, rec.Course, rec.Year, rec.Section, rec.Id, creatorName);
+                var allRemaining = await _context.WorkingDayOverrides.AsNoTracking().ToListAsync();
+                WorkingDaysCalendar.LoadOverrides(allRemaining);
+            }
+            else
+            {
+                foreach (var rec in recordsToApply)
+                {
+                    WorkingDaysCalendar.ApplyOverride(rec.Date, rec.IsWorking, rec.DayType, rec.Name,
+                        rec.Department, rec.Course, rec.Year, rec.Section, rec.Id, actorName,
+                        rec.CreatedByRole, rec.CreatedById, rec.CreatedByName, rec.UpdatedByRole, rec.UpdatedById, rec.UpdatedByName);
+                }
             }
 
             return Ok(new
@@ -519,7 +654,10 @@ namespace OnlineOD.Controllers
                 course = cleanCourse,
                 year = cleanYear,
                 section = cleanSec,
-                isWorking
+                isWorking,
+                updatedByRole = actorRole,
+                updatedById = actorId,
+                updatedByName = actorName
             });
         }
 
@@ -532,26 +670,39 @@ namespace OnlineOD.Controllers
             if (dto == null)
                 return BadRequest(new { message = "Delete payload is required." });
 
+            bool isStaffActor = false;
+            int authStaffIdForDelete = 0;
+
             if (User.IsInRole("Staff"))
             {
                 var staffIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
                 if (string.IsNullOrEmpty(staffIdClaim) || !int.TryParse(staffIdClaim, out var authStaffId) || authStaffId <= 0)
                     return Unauthorized(new { message = "Invalid or missing staff authentication token." });
 
-                var authStaff = await _context.Staffs.FindAsync(authStaffId);
+                var authStaff = await _context.Staffs
+                    .AsNoTracking()
+                    .Where(s => s.StaffId == authStaffId)
+                    .Select(s => new { s.StaffId, s.Department, s.Year, s.Section, s.IsActive })
+                    .FirstOrDefaultAsync();
                 if (authStaff == null || !authStaff.IsActive)
                     return StatusCode(403, new { message = "Your staff account has been deactivated." });
+
+                isStaffActor = true;
+                authStaffIdForDelete = authStaff.StaffId;
 
                 if (dto.Id.HasValue && dto.Id.Value > 0)
                 {
                     var target = await _context.WorkingDayOverrides.FindAsync(dto.Id.Value);
-                    if (target != null)
-                    {
-                        var staffDept = (authStaff.Department ?? "").Trim().ToLower();
-                        var targetDept = (target.Department ?? "").Trim().ToLower();
-                        if (staffDept != targetDept)
-                            return StatusCode(403, new { message = "You are not authorized to delete calendar entries outside of your department." });
-                    }
+                    if (target == null)
+                        return NotFound(new { message = "Calendar entry not found." });
+
+                    var staffDept = (authStaff.Department ?? "").Trim().ToLower();
+                    var targetDept = (target.Department ?? "").Trim().ToLower();
+                    if (staffDept != targetDept)
+                        return StatusCode(403, new { message = "You are not authorized to delete calendar entries outside of your department." });
+
+                    if (!StaffOwnsEntry(target, authStaff.StaffId))
+                        return StatusCode(403, new { message = "You can only delete calendar entries that you created." });
                 }
                 else
                 {
@@ -566,7 +717,11 @@ namespace OnlineOD.Controllers
                 if (string.IsNullOrEmpty(hodIdClaim) || !int.TryParse(hodIdClaim, out var authHodId) || authHodId <= 0)
                     return Unauthorized(new { message = "Invalid or missing HOD authentication token." });
 
-                var authHod = await _context.Hods.FindAsync(authHodId);
+                var authHod = await _context.Hods
+                    .AsNoTracking()
+                    .Where(h => h.HodId == authHodId)
+                    .Select(h => new { h.HodId, h.Department, h.IsActive })
+                    .FirstOrDefaultAsync();
                 if (authHod == null || !authHod.IsActive)
                     return StatusCode(403, new { message = "HOD account not found or deactivated." });
 
@@ -619,22 +774,27 @@ namespace OnlineOD.Controllers
                 if (!string.IsNullOrWhiteSpace(dto.Department))
                 {
                     var cleanDept = dto.Department.Trim();
-                    query = query.Where(o => o.Department == cleanDept || o.Department == null || o.Department == "");
+                    query = query.Where(o => o.Department == cleanDept || (isStaffActor ? false : (o.Department == null || o.Department == "")));
                 }
 
                 if (dto.Year.HasValue && dto.Year.Value > 0)
                 {
-                    query = query.Where(o => o.Year == dto.Year.Value || o.Year == null || o.Year == 0);
+                    query = query.Where(o => o.Year == dto.Year.Value || (!isStaffActor && (o.Year == null || o.Year == 0)));
                 }
 
                 if (!string.IsNullOrWhiteSpace(dto.Section) && !dto.Section.Equals("All", StringComparison.OrdinalIgnoreCase))
                 {
                     var cleanSec = dto.Section.Trim();
-                    query = query.Where(o => o.Section == cleanSec || o.Section == null || o.Section == "" || o.Section == "All");
+                    query = query.Where(o => o.Section == cleanSec || (!isStaffActor && (o.Section == null || o.Section == "" || o.Section == "All")));
                 }
             }
 
             var toRemove = await query.ToListAsync();
+            if (isStaffActor && toRemove.Count > 0 && toRemove.Any(o => !StaffOwnsEntry(o, authStaffIdForDelete)))
+            {
+                return StatusCode(403, new { message = "You cannot delete calendar entries created by HOD or other staff members." });
+            }
+
             if (toRemove.Count > 0)
             {
                 _context.WorkingDayOverrides.RemoveRange(toRemove);

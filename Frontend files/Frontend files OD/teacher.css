@@ -5225,3 +5225,186 @@ select option,
     color: #0f172a;
     border-color: #cbd5e1;
 }
+
+/* ── Dual-Role Dashboard Tabs ── */
+.staff-role-tabs-bar {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 16px;
+    padding: 6px;
+    border-radius: 14px;
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    flex-wrap: wrap;
+}
+.staff-role-tab-btn {
+    flex: 1 1 220px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 10px 16px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #94a3b8;
+    cursor: pointer;
+    font-family: inherit;
+    transition: all 0.2s ease;
+    text-align: left;
+}
+.staff-role-tab-btn span {
+    font-size: 0.92rem;
+    font-weight: 700;
+}
+.staff-role-tab-btn small {
+    font-size: 0.75rem;
+    opacity: 0.85;
+}
+.staff-role-tab-btn:hover {
+    background: rgba(99, 102, 241, 0.1);
+    color: #e2e8f0;
+}
+.staff-role-tab-btn.active {
+    background: linear-gradient(135deg, rgba(99, 102, 241, 0.28), rgba(79, 70, 229, 0.2));
+    border-color: rgba(129, 140, 248, 0.45);
+    color: #ffffff;
+    box-shadow: 0 4px 14px rgba(79, 70, 229, 0.2);
+}
+
+/* ── Event Coordinator Analytics ── */
+.ec-analytics-header-bar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 14px;
+    margin-bottom: 18px;
+    padding: 16px 18px;
+    border-radius: 14px;
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid rgba(148, 163, 184, 0.16);
+}
+.ec-analytics-title-wrap h3 {
+    margin: 0;
+    font-size: 1.08rem;
+    font-weight: 700;
+    color: #f8fafc;
+}
+.ec-analytics-sub {
+    margin: 4px 0 0;
+    font-size: 0.82rem;
+    color: #94a3b8;
+}
+.ec-analytics-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: flex-end;
+}
+.ec-analytics-filters .filter-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.ec-analytics-filters label {
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: #94a3b8;
+}
+.ec-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 12px;
+    margin-bottom: 18px;
+}
+.ec-kpi-card {
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.ec-kpi-label {
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: #94a3b8;
+}
+.ec-kpi-value {
+    font-size: 1.4rem;
+    font-weight: 800;
+    color: #f8fafc;
+}
+.ec-kpi-value.ec-kpi-subvals {
+    font-size: 1.08rem;
+}
+.ec-kpi-card.kpi-approved .ec-kpi-value { color: #34d399; }
+.ec-kpi-card.kpi-rejected .ec-kpi-value { color: #f87171; }
+.ec-kpi-card.kpi-pending .ec-kpi-value { color: #fbbf24; }
+.ec-mini-table-wrap {
+    max-height: 230px;
+    overflow-y: auto;
+}
+.day-detail-readonly-note {
+    font-size: 12px;
+    color: #94a3b8;
+    font-weight: 600;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: rgba(148, 163, 184, 0.12);
+    border: 1px solid rgba(148, 163, 184, 0.2);
+}
+.dd-attribution {
+    margin-top: 8px;
+    font-size: 12px;
+    color: #94a3b8;
+}
+
+/* Light Theme support for Dual Role Tabs & EC Analytics */
+[data-theme="light"] .staff-role-tabs-bar,
+[data-theme="light"] .ec-analytics-header-bar,
+[data-theme="light"] .ec-kpi-card {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+}
+[data-theme="light"] .staff-role-tab-btn {
+    color: #475569;
+}
+[data-theme="light"] .staff-role-tab-btn:hover {
+    background: #f1f5f9;
+    color: #1e293b;
+}
+[data-theme="light"] .staff-role-tab-btn.active {
+    background: #eef2ff;
+    border-color: #6366f1;
+    color: #3730a3;
+}
+[data-theme="light"] .ec-analytics-title-wrap h3,
+[data-theme="light"] .ec-kpi-value {
+    color: #0f172a;
+}
+[data-theme="light"] .ec-analytics-sub,
+[data-theme="light"] .ec-analytics-filters label,
+[data-theme="light"] .ec-kpi-label,
+[data-theme="light"] .dd-attribution,
+[data-theme="light"] .day-detail-readonly-note {
+    color: #475569;
+}
+[data-theme="light"] .ec-kpi-card.kpi-approved .ec-kpi-value { color: #059669; }
+[data-theme="light"] .ec-kpi-card.kpi-rejected .ec-kpi-value { color: #dc2626; }
+[data-theme="light"] .ec-kpi-card.kpi-pending .ec-kpi-value { color: #d97706; }
+
+@media (max-width: 768px) {
+    .staff-role-tabs-bar {
+        flex-direction: column;
+    }
+    .ec-analytics-filters {
+        width: 100%;
+    }
+    .ec-analytics-filters .filter-group {
+        flex: 1 1 140px;
+    }
+}

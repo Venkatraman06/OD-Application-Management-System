@@ -233,7 +233,7 @@ namespace OnlineOD.Controllers
                 if (string.IsNullOrEmpty(hodIdClaim) || !int.TryParse(hodIdClaim, out var authHodId) || authHodId <= 0)
                     return Unauthorized(new { message = "Invalid or missing HOD authentication token." });
 
-                var authHod = await _hodService.GetHodByIdAsync(authHodId);
+                var authHod = await _hodService.GetHodAuthInfoAsync(authHodId);
                 if (authHod == null || !authHod.IsActive)
                     return StatusCode(403, new { message = "HOD account not found or deactivated." });
 
@@ -244,6 +244,8 @@ namespace OnlineOD.Controllers
                 {
                     return StatusCode(403, new { message = "You are not authorized to view OD applications outside of your department." });
                 }
+
+                department = hodDept;
             }
 
             var ods = await _odService.GetApprovedByFacultyAsync(department);
@@ -336,31 +338,30 @@ namespace OnlineOD.Controllers
                 return Unauthorized(new { message = "Invalid or missing HOD authentication token." });
             }
 
-            var authHod = await _hodService.GetHodByIdAsync(authHodId);
+            var authHod = await _hodService.GetHodAuthInfoAsync(authHodId);
             if (authHod == null || !authHod.IsActive)
             {
                 return StatusCode(403, new { message = "HOD account not found or deactivated." });
             }
 
-            // Block approve/reject once the OD is already ongoing (today falls
-            // within its From/To range) — same rule enforced on the staff side.
-            var existing = await _odService.GetOdApplyByIdAsync(odId);
-            if (existing == null) return NotFound("OD request not found");
-
-            var odDept = (existing.department ?? "").Trim();
-            var hodDept = (authHod.Department ?? "").Trim();
-            if (!string.IsNullOrEmpty(odDept) && !string.IsNullOrEmpty(hodDept) && !odDept.Equals(hodDept, StringComparison.OrdinalIgnoreCase))
+            try
             {
-                return StatusCode(403, new { message = "You are not authorized to approve OD applications outside of your department." });
+                var (od, conflict) = await _odService.FinalApproveHodAsync(odId, status, authHod.Department);
+                if (od == null) return NotFound("OD request not found");
+                if (conflict)
+                {
+                    return Conflict(new { message = $"OD #{odId} has already been {od.HodStatus} by HOD." });
+                }
+                return Ok(od);
             }
-
-            if (IsOdOngoing(existing.FromDate, existing.ToDate))
-                return BadRequest("This OD is already ongoing and can no longer be approved or rejected.");
-
-            var od = await _odService.UpdateHodStatusAsync(odId, status);
-            if (od == null) return NotFound("OD request not found");
-
-            return Ok(od);
+            catch (UnauthorizedAccessException ex)
+            {
+                return StatusCode(403, new { message = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(ex.Message);
+            }
         }
 
         // True once today is on/after the OD's own FromDate — covers an OD

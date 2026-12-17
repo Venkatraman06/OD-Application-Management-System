@@ -519,10 +519,15 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     async function loginChain(username, password) {
-        const studentResult = await tryLogin(`${API_BASE}/api/Student/login`, {
-            registerNumber: username,
-            password: password
-        });
+        const [studentSettled, facultySettled, hodSettled] = await Promise.allSettled([
+            tryLogin(`${API_BASE}/api/Student/login`, { registerNumber: username, password: password }),
+            tryLogin(`${API_BASE}/api/Faculty/Login`, { name: username, password: password }),
+            tryLogin(`${API_BASE}/api/Hod/Login`, { name: username, password: password })
+        ]);
+
+        const studentResult = studentSettled.status === 'fulfilled' ? studentSettled.value : { success: false };
+        const facultyResult = facultySettled.status === 'fulfilled' ? facultySettled.value : { success: false };
+        const hodResult = hodSettled.status === 'fulfilled' ? hodSettled.value : { success: false };
 
         if (studentResult.success) {
             localStorage.setItem('userType', 'student');
@@ -540,7 +545,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (studentResult.data.semester) localStorage.setItem('userSemester', String(studentResult.data.semester));
             if (studentResult.data.dob) localStorage.setItem('userDob', String(studentResult.data.dob));
             showToast('success', 'Student login successful!');
-            setTimeout(() => window.location.href = 'student.html', 300);
+            setTimeout(() => window.location.href = 'student.html', 200);
             return;
         }
 
@@ -549,11 +554,6 @@ document.addEventListener('DOMContentLoaded', () => {
             setLoading(false);
             return;
         }
-
-        const facultyResult = await tryLogin(`${API_BASE}/api/Faculty/Login`, {
-            name: username,
-            password: password
-        });
 
         if (facultyResult.success) {
             localStorage.setItem('userType', 'faculty');
@@ -568,10 +568,12 @@ document.addEventListener('DOMContentLoaded', () => {
             localStorage.setItem('userYear', facultyResult.data.year || '');
             localStorage.setItem('userCategory', facultyResult.data.category || 'UG');
             localStorage.setItem('staffRole', facultyResult.data.staffRole || '');
+            localStorage.setItem('staffIsClassCoordinator', facultyResult.data.isClassCoordinator ? 'true' : 'false');
+            localStorage.setItem('staffIsEventCoordinator', facultyResult.data.isEventCoordinator ? 'true' : 'false');
             localStorage.setItem('staffCompetitionTypeId', facultyResult.data.competitionTypeId ? String(facultyResult.data.competitionTypeId) : '');
             localStorage.setItem('staffCompetitionTypeName', facultyResult.data.competitionTypeName || '');
             showToast('success', 'Faculty login successful!');
-            setTimeout(() => window.location.href = 'teacher.html', 300);
+            setTimeout(() => window.location.href = 'teacher.html', 200);
             return;
         }
 
@@ -580,11 +582,6 @@ document.addEventListener('DOMContentLoaded', () => {
             setLoading(false);
             return;
         }
-
-        const hodResult = await tryLogin(`${API_BASE}/api/Hod/Login`, {
-            name: username,
-            password: password
-        });
 
         if (hodResult.success) {
             localStorage.setItem('userType', 'hod');
@@ -597,7 +594,7 @@ document.addEventListener('DOMContentLoaded', () => {
             localStorage.setItem('userDept', hodResult.data.department);
             localStorage.setItem('userCategory', hodResult.data.category || 'UG');
             showToast('success', 'HOD login successful!');
-            setTimeout(() => window.location.href = 'hod.html', 300);
+            setTimeout(() => window.location.href = 'hod.html', 200);
             return;
         }
 

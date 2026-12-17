@@ -27,7 +27,7 @@ namespace OnlineOD.Service
         Task<OdApply> CreateOdApplyAsync(OdApplyDto dto);
         Task<(bool success, string? error)> DeleteOdApplyAsync(int id);
         Task<List<OdApply>> GetByStudentIdAsync(int studentId);
-        Task<List<OdApply>> GetByDepartmentAsync(string department, string? section = null);
+        Task<List<OdApply>> GetByDepartmentAsync(string department, string? section = null, int? year = null);
         Task<List<OdApply>> GetApprovedByFacultyAsync(string department);
 
         // Returns the distinct class sections actually involved in this OD —
@@ -37,9 +37,14 @@ namespace OnlineOD.Service
         Task<List<string>> GetInvolvedSectionsAsync(OdApply od);
 
         // Analytics report: event/participation/win-count summary plus a
-        // per-student breakdown, scoped to a department (shown on both the
-        // Staff and HOD dashboards).
-        Task<OnlineOD.Dtos.AnalyticsSummaryDto> GetAnalyticsAsync(string department);
+        // per-student breakdown, scoped to a department (or strict class / competition type).
+        Task<OnlineOD.Dtos.AnalyticsSummaryDto> GetAnalyticsAsync(string department, string? section = null, int? year = null, int? competitionTypeId = null);
+        Task<OnlineOD.Dtos.EventCoordinatorAnalyticsSummaryDto> GetEventCoordinatorAnalyticsAsync(
+            int staffId,
+            string? academicYear = null,
+            int? studentYear = null,
+            string? section = null,
+            string? eventName = null);
 
         // Section-aware faculty decision. A group OD can span multiple class
         // sections (e.g. Section A + Section B students in one group) — this
@@ -52,6 +57,7 @@ namespace OnlineOD.Service
         Task<EventCoordinatorAckResult> AcknowledgeByEventCoordinatorAsync(int odId, int coordinatorStaffId, string status, string? remarks = null);
 
         Task<OdApply?> UpdateHodStatusAsync(int odId, string status);
+        Task<(OdApply? od, bool conflict)> FinalApproveHodAsync(int odId, string status, string? hodDepartment = null);
         Task UpdateCertificateAsync(OdApply od);
 
         // ── Per-member certificates (group OD safe — each register number gets its own row) ──
@@ -95,7 +101,8 @@ namespace OnlineOD.Service
             string? startDate = null,
             string? endDate = null,
             int? year = null,
-            string? section = null);
+            string? section = null,
+            int? competitionTypeId = null);
 
         /// <summary>
         /// Generates a real Microsoft Excel (.xlsx) workbook for the filtered OD report records.
@@ -112,6 +119,7 @@ namespace OnlineOD.Service
             string? startDate = null,
             string? endDate = null,
             int? year = null,
-            string? section = null);
+            string? section = null,
+            int? competitionTypeId = null);
     }
 }
