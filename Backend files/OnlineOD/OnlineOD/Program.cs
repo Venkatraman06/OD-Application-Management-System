@@ -230,8 +230,14 @@ using (var scope = app.Services.CreateScope())
             if (isPostgreSql)
             {
                 db.Database.ExecuteSqlRaw(@"
-                    ALTER TABLE ""WorkingDayOverrides"" DROP CONSTRAINT IF EXISTS ""PK_WorkingDayOverrides"";
-                    ALTER TABLE ""WorkingDayOverrides"" ADD COLUMN IF NOT EXISTS ""Id"" serial PRIMARY KEY;
+                    // Only migrate old PK_WorkingDayOverrides (which was on Date) if Id column does not exist yet
+                    DO $$
+                    BEGIN
+                        IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'WorkingDayOverrides' AND column_name = 'Id') THEN
+                            ALTER TABLE ""WorkingDayOverrides"" DROP CONSTRAINT IF EXISTS ""PK_WorkingDayOverrides"";
+                            ALTER TABLE ""WorkingDayOverrides"" ADD COLUMN ""Id"" serial PRIMARY KEY;
+                        END IF;
+                    END $$;
                     ALTER TABLE ""WorkingDayOverrides"" ADD COLUMN IF NOT EXISTS ""DayType"" text;
                     ALTER TABLE ""WorkingDayOverrides"" ADD COLUMN IF NOT EXISTS ""Name"" text;
                     ALTER TABLE ""WorkingDayOverrides"" ADD COLUMN IF NOT EXISTS ""Department"" text;
@@ -240,6 +246,7 @@ using (var scope = app.Services.CreateScope())
                     ALTER TABLE ""WorkingDayOverrides"" ADD COLUMN IF NOT EXISTS ""Section"" text;
 
                     ALTER TABLE ""Students"" ADD COLUMN IF NOT EXISTS ""Category"" text DEFAULT 'UG';
+                    ALTER TABLE ""Students"" ALTER COLUMN ""DOB"" DROP NOT NULL;
                     ALTER TABLE ""Staffs"" ADD COLUMN IF NOT EXISTS ""Category"" text DEFAULT 'UG';
                     ALTER TABLE ""Staffs"" ADD COLUMN IF NOT EXISTS ""DigitalSignature"" text;
                     ALTER TABLE ""Hods"" ADD COLUMN IF NOT EXISTS ""Category"" text DEFAULT 'UG';
@@ -315,12 +322,12 @@ using (var scope = app.Services.CreateScope())
             else
             {
                 db.Database.ExecuteSqlRaw(@"
-                    IF EXISTS (SELECT * FROM sys.key_constraints WHERE name = 'PK_WorkingDayOverrides')
-                    BEGIN
-                        ALTER TABLE [WorkingDayOverrides] DROP CONSTRAINT [PK_WorkingDayOverrides];
-                    END
                     IF COL_LENGTH('WorkingDayOverrides', 'Id') IS NULL
                     BEGIN
+                        IF EXISTS (SELECT * FROM sys.key_constraints WHERE name = 'PK_WorkingDayOverrides')
+                        BEGIN
+                            ALTER TABLE [WorkingDayOverrides] DROP CONSTRAINT [PK_WorkingDayOverrides];
+                        END
                         ALTER TABLE [WorkingDayOverrides] ADD [Id] int IDENTITY(1,1) NOT NULL;
                         ALTER TABLE [WorkingDayOverrides] ADD CONSTRAINT [PK_WorkingDayOverrides] PRIMARY KEY ([Id]);
                     END
@@ -340,6 +347,10 @@ using (var scope = app.Services.CreateScope())
                     IF COL_LENGTH('Students', 'Category') IS NULL
                     BEGIN
                         ALTER TABLE [Students] ADD [Category] nvarchar(50) NOT NULL CONSTRAINT DF_Students_Category DEFAULT 'UG';
+                    END
+                    IF EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Students') AND name = 'DOB' AND is_nullable = 0)
+                    BEGIN
+                        ALTER TABLE [Students] ALTER COLUMN [DOB] datetime2 NULL;
                     END
                     IF COL_LENGTH('Staffs', 'Category') IS NULL
                     BEGIN

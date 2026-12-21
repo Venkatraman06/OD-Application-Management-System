@@ -544,6 +544,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (studentResult.data.year) localStorage.setItem('userYear', String(studentResult.data.year));
             if (studentResult.data.semester) localStorage.setItem('userSemester', String(studentResult.data.semester));
             if (studentResult.data.dob) localStorage.setItem('userDob', String(studentResult.data.dob));
+            else localStorage.removeItem('userDob');
             showToast('success', 'Student login successful!');
             setTimeout(() => window.location.href = 'student.html', 200);
             return;

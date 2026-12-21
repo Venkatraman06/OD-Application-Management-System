@@ -204,7 +204,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     let hodSectionChartInst = null;
     let hodTypeChartInst    = null;
 
-    const hodFilters = { classFilter: '', section: '', year: '', category: '' };
+    const hodFilters = {
+        academicYear: '',
+        year: '',
+        semester: '',
+        classFilter: '',
+        section: '',
+        category: '',
+        eventName: ''
+    };
+    let lastHodAnalyticsSummary = null;
 
     function chartTextColor() {
         return document.documentElement.getAttribute('data-theme') === 'light' ? '#334155' : '#cbd5e1';
@@ -213,117 +222,173 @@ document.addEventListener('DOMContentLoaded', async () => {
         return document.documentElement.getAttribute('data-theme') === 'light' ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.06)';
     }
 
-    function populateHodFilterOptions(ods) {
-        const depts = new Set();
-        const secs  = new Set();
-        ods.forEach(o => {
-            const d = (o.department || o.Department || '').trim();
-            const s = (o.section    || o.Section    || '').trim();
-            if (d) depts.add(d);
-            if (s) secs.add(s);
+    function setSelectOptionsPreservingValue(selectEl, defaultLabel, items, formatLabel) {
+        if (!selectEl) return;
+        const prev = selectEl.value;
+        selectEl.innerHTML = `<option value="">${escHtml(defaultLabel)}</option>`;
+        const list = Array.isArray(items) ? items : [];
+        list.forEach(item => {
+            const val = String(item);
+            const opt = document.createElement('option');
+            opt.value = val;
+            opt.textContent = formatLabel ? formatLabel(item) : val;
+            selectEl.appendChild(opt);
         });
-        const classSelect = document.getElementById('hodFilterClass');
-        const secSelect   = document.getElementById('hodFilterSection');
-        if (classSelect) {
-            const existing = [...classSelect.options].map(o => o.value);
-            [...depts].sort().forEach(d => {
-                if (!existing.includes(d)) {
-                    const opt = document.createElement('option');
-                    opt.value = d; opt.textContent = d;
-                    classSelect.appendChild(opt);
-                }
-            });
-        }
-        if (secSelect) {
-            const existing = [...secSelect.options].map(o => o.value);
-            [...secs].sort().forEach(s => {
-                if (!existing.includes(s)) {
-                    const opt = document.createElement('option');
-                    opt.value = s; opt.textContent = `Section ${s}`;
-                    secSelect.appendChild(opt);
-                }
-            });
+        if (prev && list.some(item => String(item) === prev)) {
+            selectEl.value = prev;
         }
     }
 
-    function applyHodFilters(ods) {
-        return ods.filter(o => {
-            const oDept = (o.department || o.Department || '').trim();
-            const oSec  = (o.section    || o.Section    || '').trim().toUpperCase();
-            const oYear = String(o.year ?? o.Year ?? '').trim();
-            const oCat  = (o.category   || o.Category  || '').trim();
-            if (hodFilters.classFilter && oDept !== hodFilters.classFilter) return false;
-            if (hodFilters.section     && oSec  !== hodFilters.section.toUpperCase()) return false;
-            if (hodFilters.year        && oYear !== hodFilters.year) return false;
-            if (hodFilters.category    && oCat.toLowerCase() !== hodFilters.category.toLowerCase()) return false;
-            return true;
-        });
+    function populateHodFilterOptionsFromServer(summary) {
+        if (!summary) return;
+        const yearOrd = (y) => {
+            const n = parseInt(y, 10);
+            if (!n) return `Year ${y}`;
+            const s = ['th', 'st', 'nd', 'rd'];
+            const v = n % 100;
+            return `${n}${s[(v - 20) % 10] || s[v] || s[0]} Year`;
+        };
+        setSelectOptionsPreservingValue(
+            document.getElementById('hodFilterAcademicYear'),
+            'All Academic Years',
+            summary.availableAcademicYears || []
+        );
+        setSelectOptionsPreservingValue(
+            document.getElementById('hodFilterYear'),
+            'All Years',
+            summary.availableStudyYears || [],
+            yearOrd
+        );
+        setSelectOptionsPreservingValue(
+            document.getElementById('hodFilterSemester'),
+            'All Semesters',
+            summary.availableSemesters || [],
+            (sem) => `Semester ${sem}`
+        );
+        setSelectOptionsPreservingValue(
+            document.getElementById('hodFilterClass'),
+            'All Classes',
+            summary.availableClasses || []
+        );
+        setSelectOptionsPreservingValue(
+            document.getElementById('hodFilterSection'),
+            'All Sections',
+            summary.availableSections || [],
+            (s) => `Section ${s}`
+        );
+        setSelectOptionsPreservingValue(
+            document.getElementById('hodFilterCategory'),
+            'All Categories',
+            summary.availableCategories || []
+        );
+        setSelectOptionsPreservingValue(
+            document.getElementById('hodFilterEvent'),
+            'All Events',
+            summary.availableEvents || []
+        );
     }
 
     let hodFiltersWired = false;
     function wireHodFilters() {
         if (hodFiltersWired) return;
         hodFiltersWired = true;
+        const acSelect    = document.getElementById('hodFilterAcademicYear');
+        const yearSelect  = document.getElementById('hodFilterYear');
+        const semSelect   = document.getElementById('hodFilterSemester');
         const classSelect = document.getElementById('hodFilterClass');
         const secSelect   = document.getElementById('hodFilterSection');
-        const yearSelect  = document.getElementById('hodFilterYear');
         const catSelect   = document.getElementById('hodFilterCategory');
+        const evSelect    = document.getElementById('hodFilterEvent');
         const resetBtn    = document.getElementById('hodFilterReset');
 
-        const onChange = () => {
-            hodFilters.classFilter = classSelect?.value || '';
-            hodFilters.section     = secSelect?.value  || '';
-            hodFilters.year        = yearSelect?.value || '';
-            hodFilters.category    = catSelect?.value  || '';
-            renderHodAnalytics(applyHodFilters(allODs || []));
+        const syncStateAndFetch = async () => {
+            hodFilters.academicYear = acSelect?.value    || '';
+            hodFilters.year         = yearSelect?.value  || '';
+            hodFilters.semester     = semSelect?.value   || '';
+            hodFilters.classFilter  = classSelect?.value || '';
+            hodFilters.section      = secSelect?.value   || '';
+            hodFilters.category     = catSelect?.value   || '';
+            hodFilters.eventName    = evSelect?.value    || '';
+            await loadAnalytics();
         };
-        [classSelect, secSelect, yearSelect, catSelect].forEach(el => {
-            if (el) el.addEventListener('change', onChange);
+        [acSelect, yearSelect, semSelect, classSelect, secSelect, catSelect, evSelect].forEach(el => {
+            if (el) el.addEventListener('change', syncStateAndFetch);
         });
         if (resetBtn) {
-            resetBtn.addEventListener('click', () => {
-                [classSelect, secSelect, yearSelect, catSelect].forEach(el => { if (el) el.value = ''; });
-                hodFilters.classFilter = ''; hodFilters.section = ''; hodFilters.year = ''; hodFilters.category = '';
-                renderHodAnalytics(allODs || []);
+            resetBtn.addEventListener('click', async () => {
+                [acSelect, yearSelect, semSelect, classSelect, secSelect, catSelect, evSelect].forEach(el => { if (el) el.value = ''; });
+                hodFilters.academicYear = '';
+                hodFilters.year = '';
+                hodFilters.semester = '';
+                hodFilters.classFilter = '';
+                hodFilters.section = '';
+                hodFilters.category = '';
+                hodFilters.eventName = '';
+                await loadAnalytics();
             });
         }
     }
 
     async function loadAnalytics() {
         try {
-            populateHodFilterOptions(allODs || []);
             wireHodFilters();
-            renderHodAnalytics(allODs || []);
+            const params = new URLSearchParams();
+            if (hodFilters.academicYear) params.append('academicYear', hodFilters.academicYear);
+            if (hodFilters.year)         params.append('year', hodFilters.year);
+            if (hodFilters.semester)     params.append('semester', hodFilters.semester);
+            if (hodFilters.classFilter)  params.append('classFilter', hodFilters.classFilter);
+            if (hodFilters.section)      params.append('section', hodFilters.section);
+            if (hodFilters.category)     params.append('category', hodFilters.category);
+            if (hodFilters.eventName)    params.append('eventName', hodFilters.eventName);
+            params.append('_', Date.now().toString());
+
+            const res = await authFetch(`${API_BASE}/api/OdApply/Analytics/${encodeURIComponent(dept)}?${params.toString()}`, { cache: 'no-store' });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                showToast('error', err.message || 'Failed to load analytics');
+                return;
+            }
+            const summary = await res.json();
+            lastHodAnalyticsSummary = summary;
+            populateHodFilterOptionsFromServer(summary);
+            renderHodAnalyticsFromSummary(summary);
         } catch (err) {
             console.error('Analytics error:', err);
             showToast('error', 'Network error loading analytics');
         }
     }
 
-    function renderHodAnalytics(ods) {
+    function renderHodAnalyticsFromSummary(summary) {
         const tc = chartTextColor();
         const gc = chartGridColor();
         const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
 
+        const totalApps = summary?.totalOdApplications ?? 0;
+        const approvedCount = summary?.approvedOds ?? 0;
+        const pendingCount = summary?.pendingOds ?? 0;
+        const rejectedCount = summary?.rejectedOds ?? 0;
+        const noActionCount = summary?.noActionOds ?? 0;
+        const soloCount = summary?.soloOdCount ?? 0;
+        const groupCount = summary?.groupOdCount ?? 0;
+
+        const totalsBadge = document.getElementById('hodAnalyticsSummaryTotals');
+        if (totalsBadge) {
+            totalsBadge.textContent = `${totalApps} Total · ${approvedCount} Approved · ${pendingCount} Pending · ${rejectedCount} Rejected`;
+        }
+
         // ── BOX 1: OD Application Trend ──
-        const monthMap = {};
-        ods.forEach(o => {
-            const raw = o.appliedDate ?? o.AppliedDate ?? o.fromDate ?? o.FromDate;
-            if (!raw) return;
-            const d = new Date(raw);
-            if (isNaN(d)) return;
-            const key = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
-            monthMap[key] = (monthMap[key] || 0) + 1;
+        const monthlyTrend = Array.isArray(summary?.monthlyTrend) ? summary.monthlyTrend : [];
+        const trendLabels = monthlyTrend.map(item => {
+            const parts = String(item.monthKey || '').split('-');
+            if (parts.length === 2) {
+                return new Date(+parts[0], +parts[1] - 1, 1).toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
+            }
+            return item.monthKey || '';
         });
-        const sortedMonths = Object.keys(monthMap).sort().slice(-12);
-        const trendLabels  = sortedMonths.map(k => {
-            const [y, m] = k.split('-');
-            return new Date(+y, +m-1, 1).toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
-        });
-        const trendData = sortedMonths.map(k => monthMap[k]);
+        const trendData = monthlyTrend.map(item => item.count ?? 0);
 
         const hodTrendBadge = document.getElementById('hodTrendBadge');
-        if (hodTrendBadge) hodTrendBadge.textContent = `${ods.length} total`;
+        if (hodTrendBadge) hodTrendBadge.textContent = `${totalApps} total`;
 
         const trendCtx = document.getElementById('hodOdTrendChart');
         if (trendCtx && window.Chart) {
@@ -357,21 +422,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         // ── BOX 2: OD Status Distribution ──
-        const statusCounts = { Approved: 0, Pending: 0, Rejected: 0, 'No Action': 0 };
-        ods.forEach(o => {
-            const fs = (o.facultyStatus || o.FacultyStatus || '').toLowerCase();
-            const hs = (o.hodStatus    || o.HodStatus    || '').toLowerCase();
-            if (fs === 'approved' && hs === 'approved') statusCounts['Approved']++;
-            else if (fs === 'rejected' || hs === 'rejected') statusCounts['Rejected']++;
-            else if (fs === 'pending' || hs === 'pending') statusCounts['Pending']++;
-            else statusCounts['No Action']++;
-        });
+        const statusCounts = { Approved: approvedCount, Pending: pendingCount, Rejected: rejectedCount, 'No Action': noActionCount };
         const stLabels = Object.keys(statusCounts).filter(k => statusCounts[k] > 0);
         const stData   = stLabels.map(k => statusCounts[k]);
         const stColors = { Approved: '#10b981', Pending: '#f59e0b', Rejected: '#f43f5e', 'No Action': '#64748b' };
 
         const hodStatusBadge = document.getElementById('hodStatusBadge');
-        if (hodStatusBadge) hodStatusBadge.textContent = statusCounts['Approved'] + ' approved';
+        if (hodStatusBadge) hodStatusBadge.textContent = approvedCount + ' approved';
 
         const statusCtx = document.getElementById('hodOdStatusChart');
         if (statusCtx && window.Chart) {
@@ -399,14 +456,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         // ── BOX 3: OD by Section / Year ──
-        const secMap = {};
-        ods.forEach(o => {
-            const s  = (o.section || o.Section || '').trim();
-            const y2 = String(o.year ?? o.Year ?? '').trim();
-            const key = (s && y2) ? `Yr${y2}-Sec${s}` : s ? `Sec-${s}` : y2 ? `Yr${y2}` : 'Unknown';
-            secMap[key] = (secMap[key] || 0) + 1;
-        });
-        const secEntries = Object.entries(secMap).sort((a,b) => b[1]-a[1]).slice(0,10);
+        const secEntries = Array.isArray(summary?.sectionYearCounts) ? summary.sectionYearCounts : [];
 
         const hodSectionBadge = document.getElementById('hodSectionBadge');
         if (hodSectionBadge) hodSectionBadge.textContent = `${secEntries.length} groups`;
@@ -417,10 +467,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             hodSectionChartInst = new Chart(secCtx, {
                 type: 'bar',
                 data: {
-                    labels: secEntries.map(([k]) => k),
+                    labels: secEntries.length ? secEntries.map(x => x.label) : ['No Data'],
                     datasets: [{
                         label: 'OD Count',
-                        data: secEntries.map(([,v]) => v),
+                        data: secEntries.length ? secEntries.map(x => x.count) : [0],
                         backgroundColor: '#8b5cf6',
                         borderRadius: 6,
                         maxBarThickness: 40
@@ -440,12 +490,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         // ── BOX 4: Individual vs Group OD ──
-        let soloCount = 0, groupCount = 0;
-        ods.forEach(o => {
-            const gn = (o.groupName ?? o.GroupName ?? '');
-            if (gn && String(gn).trim()) groupCount++; else soloCount++;
-        });
-
         const hodTypeBadge = document.getElementById('hodTypeBadge');
         if (hodTypeBadge) hodTypeBadge.textContent = `${groupCount} group`;
 
@@ -1673,13 +1717,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     async function loadCalendarOverrides() {
         if (calendarOverridesLoaded) return;
         try {
-            const token = localStorage.getItem('token') || sessionStorage.getItem('token') || '';
-            const headers = { 'Cache-Control': 'no-cache' };
-            if (token) headers['Authorization'] = `Bearer ${token}`;
             const myDept = (dept || '').trim();
-            const res = await fetch(`${API_BASE}/api/WorkingDay?dept=${encodeURIComponent(myDept)}&_=${Date.now()}`, {
-                cache: 'no-store',
-                headers: headers
+            const res = await authFetch(`${API_BASE}/api/WorkingDay?dept=${encodeURIComponent(myDept)}&_=${Date.now()}`, {
+                cache: 'no-store'
             });
             if (res.ok) {
                 const data = await res.json();
@@ -1712,7 +1752,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                                 course: s.course || null,
                                 year: s.year || null,
                                 section: s.section || null,
-                                addedBy: s.addedBy || s.AddedBy || s.updatedByName || s.createdByName || 'System',
+                                addedBy: s.addedBy || s.AddedBy || s.updatedByName || s.createdByName || null,
                                 createdByRole: s.createdByRole || s.CreatedByRole || null,
                                 createdById: s.createdById ?? s.CreatedById ?? null,
                                 createdByName: s.createdByName || s.CreatedByName || null,
@@ -2041,7 +2081,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                             const updatedBy = s.updatedByName || s.addedBy || '';
                             const addedByText = (updatedBy && createdBy && updatedBy !== createdBy)
                                 ? `${updatedBy} (Created by: ${createdBy})`
-                                : (updatedBy || createdBy || 'System');
+                                : (updatedBy || createdBy || 'Not Recorded');
                             const badgeCls = s.dayType === 'Holiday' ? 'cal-tt-holiday' : 'cal-tt-exam';
 
                             return `
@@ -2262,6 +2302,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const hodCourse = (localStorage.getItem('userCourse') || '').trim() || null;
                 const hodName = (localStorage.getItem('userName') || 'HOD').trim();
                 const payload = {
+                    id: editingOriginalData?.id || null,
                     fromDate,
                     toDate,
                     dayType,
@@ -2293,19 +2334,13 @@ document.addEventListener('DOMContentLoaded', async () => {
                     form.reset();
                     showToast('success', `Calendar updated: ${name} (${fromDate} – ${toDate}).`);
 
-                    // Refresh calendar data in background (non-blocking)
-                    (async () => {
-                        try {
-                            if (typeof CollegeWorkingDays !== 'undefined' && CollegeWorkingDays.syncWithBackend) {
-                                await CollegeWorkingDays.syncWithBackend(API_BASE, dept);
-                            }
-                            calendarOverridesLoaded = false;
-                            await loadCalendarOverrides();
-                            renderCalendarMonth();
-                        } catch (bgErr) {
-                            console.warn('Calendar refresh error:', bgErr);
-                        }
-                    })();
+                    // Refresh calendar data cleanly before re-rendering
+                    if (typeof CollegeWorkingDays !== 'undefined' && CollegeWorkingDays.syncWithBackend) {
+                        await CollegeWorkingDays.syncWithBackend(API_BASE, dept);
+                    }
+                    calendarOverridesLoaded = false;
+                    await loadCalendarOverrides();
+                    renderCalendarMonth();
                 } catch (err) {
                     console.error('Edit Calendar error:', err);
                     showToast('error', err.message || 'Failed to update calendar');
@@ -2520,6 +2555,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const special = specials[0] || (typeof CollegeWorkingDays !== 'undefined' && CollegeWorkingDays.getSpecialDay ? CollegeWorkingDays.getSpecialDay(curDate) : null);
             const rangeInfo = findSpecialDayRangeHod(curDate, special);
             openAddCalendarModalWithData({
+                id: special?.id || null,
                 fromDate: rangeInfo.fromDate,
                 toDate: rangeInfo.toDate,
                 dayType: rangeInfo.dayType,

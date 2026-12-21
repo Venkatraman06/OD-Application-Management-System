@@ -326,7 +326,7 @@ function initAdminApp() {
     });
     document.getElementById('deleteConfirmBtn')?.addEventListener('click', async () => {
         if (!pendingDelete || pendingDelete.kind === 'adminaccount') return;
-        const { kind, id } = pendingDelete;
+        const { kind, id, odId, registerNumber } = pendingDelete;
         deleteOverlay.classList.remove('active');
         try {
             const endpoint = kind === 'student' ? `Student/${id}`
@@ -334,7 +334,7 @@ function initAdminApp() {
                 : kind === 'request' ? `Admin/ContactRequests/${id}`
                 : kind === 'odrequest' ? `Admin/ODRequests/${id}`
                 : kind === 'event' ? `Events/${id}`
-                : kind === 'competitionType' ? `Settings/CompetitionTypes/${id}`
+                : kind === 'competitionType' ? `Settings/CompetitionTypes/${id}` : kind === 'certificate' ? `Admin/Certificates/${id}?odId=${encodeURIComponent(odId || 0)}&registerNumber=${encodeURIComponent(registerNumber || '')}`
                 : `Hod/${id}`;
             const res = await adminFetch(`${API_BASE}/api/${endpoint}`, { method: 'DELETE' });
             if (!res.ok) {
@@ -363,6 +363,7 @@ function initAdminApp() {
                 clearCompetitionTypesAlert();
                 await ensureCompetitionTypes(true);
             }
+            else if (kind === 'certificate') loadCertificates();
             else loadHods();
         } catch (err) {
             console.error(err);
@@ -387,6 +388,7 @@ function initAdminApp() {
             if (role === 'student') loadStudents();
             else if (role === 'staff') loadStaff();
             else if (role === 'event') loadEvents();
+            else if (kind === 'certificate') loadCertificates();
             else loadHods();
         } catch (err) {
             console.error(err);
@@ -729,12 +731,12 @@ function initAdminApp() {
             section: document.getElementById('studentSection').value.trim(),
             year: parseInt(document.getElementById('studentYear').value, 10),
             semester: parseInt(document.getElementById('studentSemester').value, 10),
-            dob: document.getElementById('studentDob').value,
+            dob: document.getElementById('studentDob').value || null,
             email: document.getElementById('studentEmail').value.trim(),
             password: document.getElementById('studentPassword').value
         };
 
-        if (!payload.name || !payload.registerNumber || !payload.department || !payload.dob || !payload.year || !payload.semester) {
+        if (!payload.name || !payload.registerNumber || !payload.department || !payload.year || !payload.semester) {
             showToast('error', 'Please fill all required fields.');
             return;
         }
@@ -2427,6 +2429,10 @@ function initAdminApp() {
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                             View
                         </button>
+                        <button type="button" class="action-btn delete-cert-btn" style="background:rgba(239,68,68,0.15);border:1px solid rgba(239,68,68,0.35);color:#fca5a5;padding:5px 10px;border-radius:6px;cursor:pointer;font-size:0.78rem;display:inline-flex;align-items:center;gap:4px;" title="Delete Certificate" data-cert-id="${item.certId || 0}" data-od-id="${item.odId || 0}" data-reg="${esc(item.registerNumber || '')}" data-name="${esc(item.studentName || item.registerNumber || 'student')}" data-event="${esc(item.eventName || 'OD')}">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+                            Delete
+                        </button>
                         <a href="${esc(resolvedUrl)}" download target="_blank" class="action-btn" style="background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.15);color:#f1f5f9;padding:5px 10px;border-radius:6px;text-decoration:none;font-size:0.78rem;display:inline-flex;align-items:center;gap:4px;" title="Download Certificate">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                             Download
@@ -2445,6 +2451,26 @@ function initAdminApp() {
             });
         });
     }
+
+    document.getElementById('certSubmittedTableBody')?.addEventListener('click', (e) => {
+        const btn = e.target.closest('.delete-cert-btn');
+        if (!btn) return;
+        const certId = parseInt(btn.dataset.certId || '0', 10) || 0;
+        const odId = parseInt(btn.dataset.odId || '0', 10) || 0;
+        const registerNumber = btn.dataset.reg || '';
+        const studentName = btn.dataset.name || 'student';
+        const eventName = btn.dataset.event || 'OD';
+        pendingDelete = {
+            kind: 'certificate',
+            id: certId,
+            odId,
+            registerNumber,
+            label: `the certificate for ${studentName} (${eventName})`
+        };
+        document.getElementById('deleteConfirmText').textContent =
+            `This will permanently delete ${pendingDelete.label}. This action cannot be undone.`;
+        deleteOverlay.classList.add('active');
+    });
 
     document.getElementById('certPendingSearch')?.addEventListener('input', () => {
         filterAndRenderCertificates();

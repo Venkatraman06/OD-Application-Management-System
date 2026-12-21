@@ -859,15 +859,28 @@ namespace OnlineOD.Controllers
         // - HOD/Admin -> full department analytics
         // - Class Coordinator -> strictly scoped to their Department + Year + Section
         // - Event Coordinator (or mode=ec) -> strictly scoped to their Department + CompetitionTypeId
+        // GET /api/OdApply/Analytics/{department}?academicYear=...&year=...&semester=...&section=...&category=...&classFilter=...&eventName=...&period=...&mode=...
+        // Strict data isolation:
+        // - HODs -> scoped strictly to their own Department (with optional AcademicYear, StudyYear, Semester, Section, Category, Class, Event filters)
+        // - Class Coordinator -> strictly scoped to their Department + Year + Section (plus optional AcademicYear, Semester, Period)
+        // - Event Coordinator (or mode=ec) -> strictly scoped to their Department + CompetitionTypeId
         [Authorize(Roles = "Staff,HOD,Admin")]
         [HttpGet("Analytics/{department}")]
-        public async Task<IActionResult> GetAnalytics(string department, [FromQuery] string? mode = null)
+        public async Task<IActionResult> GetAnalytics(
+            string department,
+            [FromQuery] string? mode = null,
+            [FromQuery] string? academicYear = null,
+            [FromQuery] int? year = null,
+            [FromQuery] int? semester = null,
+            [FromQuery] string? section = null,
+            [FromQuery] string? category = null,
+            [FromQuery] string? classFilter = null,
+            [FromQuery] string? eventName = null,
+            [FromQuery] string? period = null)
         {
             if (string.IsNullOrWhiteSpace(department))
                 return BadRequest("department is required");
 
-            string? section = null;
-            int? year = null;
             int? competitionTypeId = null;
 
             if (User.IsInRole("Staff"))
@@ -894,6 +907,8 @@ namespace OnlineOD.Controllers
                 {
                     section = authStaff.Section;
                     year = authStaff.Year;
+                    category = null;
+                    classFilter = null;
                 }
             }
             else if (User.IsInRole("HOD"))
@@ -909,11 +924,13 @@ namespace OnlineOD.Controllers
                 department = authHod.Department ?? "";
             }
 
-            var data = await _service.GetAnalyticsAsync(department, section, year, competitionTypeId);
+            var data = await _service.GetAnalyticsAsync(
+                department, section, year, competitionTypeId,
+                academicYear, semester, category, classFilter, eventName, period);
             return Ok(data);
         }
 
-        // GET /api/OdApply/EventCoordinatorAnalytics?academicYear=...&studentYear=...&section=...&eventName=...
+        // GET /api/OdApply/EventCoordinatorAnalytics?academicYear=...&studentYear=...&semester=...&section=...&eventName=...
         // Rich analytics for Event Coordinators (and Dual-Role Coordination Acknowledgement view),
         // strictly scoped on the server to the coordinator's Department + CompetitionTypeId.
         [Authorize(Roles = "Staff")]
@@ -921,6 +938,7 @@ namespace OnlineOD.Controllers
         public async Task<IActionResult> GetEventCoordinatorAnalytics(
             [FromQuery] string? academicYear = null,
             [FromQuery] int? studentYear = null,
+            [FromQuery] int? semester = null,
             [FromQuery] string? section = null,
             [FromQuery] string? eventName = null)
         {
@@ -937,7 +955,7 @@ namespace OnlineOD.Controllers
 
             try
             {
-                var summary = await _service.GetEventCoordinatorAnalyticsAsync(authStaffId, academicYear, studentYear, section, eventName);
+                var summary = await _service.GetEventCoordinatorAnalyticsAsync(authStaffId, academicYear, studentYear, semester, section, eventName);
                 return Ok(summary);
             }
             catch (UnauthorizedAccessException ex)

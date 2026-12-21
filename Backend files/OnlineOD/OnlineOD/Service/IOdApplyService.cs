@@ -38,11 +38,22 @@ namespace OnlineOD.Service
 
         // Analytics report: event/participation/win-count summary plus a
         // per-student breakdown, scoped to a department (or strict class / competition type).
-        Task<OnlineOD.Dtos.AnalyticsSummaryDto> GetAnalyticsAsync(string department, string? section = null, int? year = null, int? competitionTypeId = null);
+        Task<OnlineOD.Dtos.AnalyticsSummaryDto> GetAnalyticsAsync(
+            string department,
+            string? section = null,
+            int? year = null,
+            int? competitionTypeId = null,
+            string? academicYear = null,
+            int? semester = null,
+            string? category = null,
+            string? classFilter = null,
+            string? eventName = null,
+            string? period = null);
         Task<OnlineOD.Dtos.EventCoordinatorAnalyticsSummaryDto> GetEventCoordinatorAnalyticsAsync(
             int staffId,
             string? academicYear = null,
             int? studentYear = null,
+            int? semester = null,
             string? section = null,
             string? eventName = null);
 

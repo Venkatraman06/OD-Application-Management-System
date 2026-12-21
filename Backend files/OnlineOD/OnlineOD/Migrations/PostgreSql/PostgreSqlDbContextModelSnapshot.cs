@@ -558,7 +558,7 @@ namespace OnlineOD.Migrations.PostgreSql
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<DateTime>("DOB")
+                    b.Property<DateTime?>("DOB")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Department")

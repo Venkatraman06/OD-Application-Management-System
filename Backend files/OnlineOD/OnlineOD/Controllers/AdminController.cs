@@ -607,6 +607,118 @@ namespace OnlineOD.Controllers
             return Ok(certificatesResult);
         }
 
+        // DELETE /api/Admin/Certificates/{certId}?odId=...&registerNumber=...
+        // Admin-only: safely deletes only the selected certificate record without deleting the OD or Student.
+        [HttpDelete("Certificates/{certId}")]
+        public async Task<IActionResult> DeleteCertificate(int certId, [FromQuery] int? odId = null, [FromQuery] string? registerNumber = null)
+        {
+            string? photoUrlToCleanup = null;
+
+            if (certId > 0)
+            {
+                var cert = await _context.OdCertificates.FindAsync(certId);
+                if (cert == null)
+                    return NotFound(new { message = "Certificate not found or already deleted." });
+
+                photoUrlToCleanup = cert.CertificatePhotoUrl;
+                var parentOd = await _context.OdApplies.FindAsync(cert.OdId);
+                _context.OdCertificates.Remove(cert);
+
+                // If parent OD is a solo OD (or applicant's matching legacy mirror fields hold this URL), clear only certificate fields on that OD
+                if (parentOd != null && !parentOd.IsGroupOd)
+                {
+                    var certReg = (cert.RegisterNumber ?? "").Trim();
+                    var odReg = (parentOd.registerNumber ?? "").Trim();
+                    if (string.IsNullOrEmpty(odReg) || odReg.Equals(certReg, StringComparison.OrdinalIgnoreCase))
+                    {
+                        parentOd.CertificatePhotoUrl = null;
+                        parentOd.WinningStatus = null;
+                        parentOd.CertificateVerified = false;
+                    }
+                }
+                else if (parentOd != null && parentOd.IsGroupOd &&
+                         !string.IsNullOrWhiteSpace(photoUrlToCleanup) &&
+                         string.Equals(parentOd.CertificatePhotoUrl, photoUrlToCleanup, StringComparison.OrdinalIgnoreCase))
+                {
+                    parentOd.CertificatePhotoUrl = null;
+                    parentOd.WinningStatus = null;
+                    parentOd.CertificateVerified = false;
+                }
+
+                await _context.SaveChangesAsync();
+            }
+            else if (odId.HasValue && odId.Value > 0)
+            {
+                var od = await _context.OdApplies.FindAsync(odId.Value);
+                if (od == null)
+                    return NotFound(new { message = "OD record not found for certificate." });
+
+                // Check if an OdCertificate row exists for (odId, registerNumber)
+                OdCertificate? matchingCert = null;
+                if (!string.IsNullOrWhiteSpace(registerNumber))
+                {
+                    var targetReg = registerNumber.Trim().ToLower();
+                    matchingCert = await _context.OdCertificates
+                        .FirstOrDefaultAsync(c => c.OdId == odId.Value && c.RegisterNumber.ToLower() == targetReg);
+                }
+
+                if (matchingCert != null)
+                {
+                    photoUrlToCleanup = matchingCert.CertificatePhotoUrl;
+                    _context.OdCertificates.Remove(matchingCert);
+                }
+                else if (od.IsGroupOd || string.IsNullOrWhiteSpace(od.CertificatePhotoUrl))
+                {
+                    return NotFound(new { message = "Certificate not found or already deleted." });
+                }
+                else
+                {
+                    photoUrlToCleanup = od.CertificatePhotoUrl;
+                }
+
+                if (!od.IsGroupOd)
+                {
+                    od.CertificatePhotoUrl = null;
+                    od.WinningStatus = null;
+                    od.CertificateVerified = false;
+                }
+
+                await _context.SaveChangesAsync();
+            }
+            else
+            {
+                return NotFound(new { message = "Certificate not found." });
+            }
+
+            // Safely remove physical file from wwwroot/uploads only if no remaining record references it
+            if (!string.IsNullOrWhiteSpace(photoUrlToCleanup) && photoUrlToCleanup.StartsWith("/uploads/", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    bool stillReferenced =
+                        await _context.OdCertificates.AsNoTracking().AnyAsync(c => c.CertificatePhotoUrl == photoUrlToCleanup) ||
+                        await _context.OdApplies.AsNoTracking().AnyAsync(o => o.CertificatePhotoUrl == photoUrlToCleanup);
+
+                    if (!stillReferenced)
+                    {
+                        var uploadsRoot = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "uploads"));
+                        var fileName = Path.GetFileName(photoUrlToCleanup);
+                        var fullPath = Path.GetFullPath(Path.Combine(uploadsRoot, fileName));
+                        if (fullPath.StartsWith(uploadsRoot, StringComparison.OrdinalIgnoreCase) && System.IO.File.Exists(fullPath))
+                        {
+                            System.IO.File.Delete(fullPath);
+                        }
+                    }
+                }
+                catch
+                {
+                    // Physical cleanup failure must not fail certificate deletion
+                }
+            }
+
+            return Ok(new { message = "Certificate deleted successfully." });
+        }
+
         // GET /api/Admin/ODRequests/{id}
         [HttpGet("ODRequests/{id}")]
         public async Task<IActionResult> GetOdRequestById(int id)

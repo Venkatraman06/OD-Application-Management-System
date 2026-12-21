@@ -293,6 +293,24 @@
                 <!-- HOD Analytics Filters -->
                 <div class="analytics-filters-bar" id="hodAnalyticsFilters">
                     <div class="filter-group">
+                        <label for="hodFilterAcademicYear">Academic Year</label>
+                        <select id="hodFilterAcademicYear" class="analytics-filter-select">
+                            <option value="">All Academic Years</option>
+                        </select>
+                    </div>
+                    <div class="filter-group">
+                        <label for="hodFilterYear">Study Year</label>
+                        <select id="hodFilterYear" class="analytics-filter-select">
+                            <option value="">All Years</option>
+                        </select>
+                    </div>
+                    <div class="filter-group">
+                        <label for="hodFilterSemester">Semester</label>
+                        <select id="hodFilterSemester" class="analytics-filter-select">
+                            <option value="">All Semesters</option>
+                        </select>
+                    </div>
+                    <div class="filter-group">
                         <label for="hodFilterClass">Class / Department</label>
                         <select id="hodFilterClass" class="analytics-filter-select">
                             <option value="">All Classes</option>
@@ -305,24 +323,21 @@
                         </select>
                     </div>
                     <div class="filter-group">
-                        <label for="hodFilterYear">Year</label>
-                        <select id="hodFilterYear" class="analytics-filter-select">
-                            <option value="">All Years</option>
-                            <option value="1">Year 1</option>
-                            <option value="2">Year 2</option>
-                            <option value="3">Year 3</option>
-                            <option value="4">Year 4</option>
-                        </select>
-                    </div>
-                    <div class="filter-group">
                         <label for="hodFilterCategory">Category</label>
                         <select id="hodFilterCategory" class="analytics-filter-select">
                             <option value="">All Categories</option>
-                            <option value="UG">UG</option>
-                            <option value="PG">PG</option>
+                        </select>
+                    </div>
+                    <div class="filter-group">
+                        <label for="hodFilterEvent">Event</label>
+                        <select id="hodFilterEvent" class="analytics-filter-select">
+                            <option value="">All Events</option>
                         </select>
                     </div>
                     <button type="button" class="btn-secondary analytics-filter-reset" id="hodFilterReset">Reset</button>
+                </div>
+                <div class="analytics-summary-strip" id="hodAnalyticsSummaryStrip" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px;font-size:0.82rem;">
+                    <span class="chart-badge" id="hodAnalyticsSummaryTotals">0 Total · 0 Approved · 0 Pending · 0 Rejected</span>
                 </div>
 
                 <!-- Four-Box Analytics Grid -->

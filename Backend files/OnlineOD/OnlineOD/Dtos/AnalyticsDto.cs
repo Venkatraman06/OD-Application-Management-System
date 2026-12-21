@@ -6,10 +6,14 @@
         public int TotalParticipants { get; set; }
         public int TotalCertificates { get; set; }
 
-        // Every OD application filed by the department, regardless of
-        // FacultyStatus/HodStatus — distinct from TotalCertificates, which
-        // only counts ODs that actually have a certificate attached.
+        // Every OD application filed within scope, regardless of FacultyStatus/HodStatus.
         public int TotalOdApplications { get; set; }
+        public int ApprovedOds { get; set; }
+        public int RejectedOds { get; set; }
+        public int PendingOds { get; set; }
+        public int NoActionOds { get; set; }
+        public int SoloOdCount { get; set; }
+        public int GroupOdCount { get; set; }
 
         public int ParticipatedCount { get; set; }
         public int FirstPrizeCount { get; set; }
@@ -17,9 +21,31 @@
         public int ThirdPrizeCount { get; set; }
         public int OtherCount { get; set; }
 
+        public List<AnalyticsMonthTrendDto> MonthlyTrend { get; set; } = new();
+        public List<AnalyticsSectionYearCountDto> SectionYearCounts { get; set; } = new();
         public List<AnalyticsEventCountDto> EventCounts { get; set; } = new();
         public List<AnalyticsCompanyCountDto> CompanyCounts { get; set; } = new();
         public List<AnalyticsStudentEntryDto> Students { get; set; } = new();
+
+        public List<string> AvailableAcademicYears { get; set; } = new();
+        public List<int> AvailableStudyYears { get; set; } = new();
+        public List<int> AvailableSemesters { get; set; } = new();
+        public List<string> AvailableSections { get; set; } = new();
+        public List<string> AvailableCategories { get; set; } = new();
+        public List<string> AvailableClasses { get; set; } = new();
+        public List<string> AvailableEvents { get; set; } = new();
+    }
+
+    public class AnalyticsMonthTrendDto
+    {
+        public string MonthKey { get; set; } = "";
+        public int Count { get; set; }
+    }
+
+    public class AnalyticsSectionYearCountDto
+    {
+        public string Label { get; set; } = "";
+        public int Count { get; set; }
     }
 
     public class AnalyticsEventCountDto
@@ -54,9 +80,6 @@
     public class EventCoordinatorAnalyticsSummaryDto : AnalyticsSummaryDto
     {
         public int TotalCompetitionOds { get; set; }
-        public int ApprovedOds { get; set; }
-        public int RejectedOds { get; set; }
-        public int PendingOds { get; set; }
         public int EcPendingCount { get; set; }
         public int EcApprovedCount { get; set; }
         public int EcRejectedCount { get; set; }

@@ -51,7 +51,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const roleTabEventSub = document.getElementById('roleTabEventSub');
 
         if (roleTabsBar) {
-            roleTabsBar.style.display = dual ? 'flex' : 'none';
+            roleTabsBar.style.display = dual ? '' : 'none';
         }
         if (dual) {
             if (roleTabClass) roleTabClass.classList.toggle('active', !ec);
@@ -446,14 +446,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (ecFilterEventsBound) return;
         ecFilterEventsBound = true;
 
-        ['ecFilterAcademicYear', 'ecFilterStudentYear', 'ecFilterSection', 'ecFilterEvent'].forEach(id => {
+        ['ecFilterAcademicYear', 'ecFilterStudentYear', 'ecFilterSemester', 'ecFilterSection', 'ecFilterEvent'].forEach(id => {
             document.getElementById(id)?.addEventListener('change', () => {
                 if (isEventCoordinatorRole()) loadAnalytics();
             });
         });
 
         document.getElementById('ecFilterReset')?.addEventListener('click', () => {
-            ['ecFilterAcademicYear', 'ecFilterStudentYear', 'ecFilterSection', 'ecFilterEvent'].forEach(id => {
+            ['ecFilterAcademicYear', 'ecFilterStudentYear', 'ecFilterSemester', 'ecFilterSection', 'ecFilterEvent'].forEach(id => {
                 const el = document.getElementById(id);
                 if (el) el.value = '';
             });
@@ -461,10 +461,45 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     }
 
-    function populateEcFilterDropdowns() {
+    function setSelectOptionsKeepingValue(selectEl, defaultLabel, items, formatLabel) {
+        if (!selectEl) return;
+        const prev = selectEl.value;
+        selectEl.innerHTML = `<option value="">${escHtml(defaultLabel)}</option>`;
+        const list = Array.isArray(items) ? items : [];
+        list.forEach(item => {
+            const val = String(item);
+            const opt = document.createElement('option');
+            opt.value = val;
+            opt.textContent = formatLabel ? formatLabel(item) : val;
+            selectEl.appendChild(opt);
+        });
+        if (prev && list.some(item => String(item) === prev)) {
+            selectEl.value = prev;
+        }
+    }
+
+    function populateEcFilterDropdowns(serverData = null) {
         const acSel = document.getElementById('ecFilterAcademicYear');
+        const yrSel = document.getElementById('ecFilterStudentYear');
+        const semSel = document.getElementById('ecFilterSemester');
         const secSel = document.getElementById('ecFilterSection');
         const evSel = document.getElementById('ecFilterEvent');
+
+        if (serverData) {
+            if (Array.isArray(serverData.availableAcademicYears) && serverData.availableAcademicYears.length) {
+                setSelectOptionsKeepingValue(acSel, 'All Academic Years', serverData.availableAcademicYears);
+            }
+            if (Array.isArray(serverData.availableStudyYears) && serverData.availableStudyYears.length) {
+                setSelectOptionsKeepingValue(yrSel, 'All Years', serverData.availableStudyYears, y => {
+                    const n = parseInt(y, 10) || 0;
+                    return n ? `${n}${getOrdinal(n)} Year` : `Year ${y}`;
+                });
+            }
+            setSelectOptionsKeepingValue(semSel, 'All Semesters', serverData.availableSemesters || [], s => `Semester ${s}`);
+            setSelectOptionsKeepingValue(secSel, 'All Sections', serverData.availableSections || [], s => `Section ${s}`);
+            setSelectOptionsKeepingValue(evSel, 'All Events', serverData.availableEvents || []);
+            return;
+        }
 
         if (acSel && acSel.options.length <= 1) {
             const years = new Set();
@@ -479,12 +514,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     years.add(ac);
                 }
             });
-            [...years].sort().reverse().forEach(ac => {
-                const opt = document.createElement('option');
-                opt.value = ac;
-                opt.textContent = ac;
-                acSel.appendChild(opt);
-            });
+            setSelectOptionsKeepingValue(acSel, 'All Academic Years', [...years].sort().reverse());
         }
 
         if (secSel && secSel.options.length <= 1) {
@@ -493,12 +523,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const s = (o.section || o.Section || '').trim().toUpperCase();
                 if (s) secs.add(s);
             });
-            [...secs].sort().forEach(s => {
-                const opt = document.createElement('option');
-                opt.value = s;
-                opt.textContent = `Section ${s}`;
-                secSel.appendChild(opt);
-            });
+            setSelectOptionsKeepingValue(secSel, 'All Sections', [...secs].sort(), s => `Section ${s}`);
         }
 
         if (evSel && evSel.options.length <= 1) {
@@ -507,12 +532,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const ev = (o.event || o.Event || '').trim();
                 if (ev) events.add(ev);
             });
-            [...events].sort().forEach(ev => {
-                const opt = document.createElement('option');
-                opt.value = ev;
-                opt.textContent = ev;
-                evSel.appendChild(opt);
-            });
+            setSelectOptionsKeepingValue(evSel, 'All Events', [...events].sort());
         }
     }
 
@@ -529,10 +549,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         const params = new URLSearchParams();
         const acYr = document.getElementById('ecFilterAcademicYear')?.value || '';
         const stYr = document.getElementById('ecFilterStudentYear')?.value || '';
+        const semV = document.getElementById('ecFilterSemester')?.value || '';
         const secV = document.getElementById('ecFilterSection')?.value || '';
         const evV = document.getElementById('ecFilterEvent')?.value || '';
         if (acYr) params.append('academicYear', acYr);
         if (stYr) params.append('studentYear', stYr);
+        if (semV) params.append('semester', semV);
         if (secV) params.append('section', secV);
         if (evV) params.append('eventName', evV);
         params.append('_', Date.now().toString());
@@ -544,6 +566,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             return;
         }
         const data = await res.json();
+        populateEcFilterDropdowns(data);
         renderEcAnalytics(data);
     }
 
@@ -670,6 +693,24 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     }
 
+    let staffFilterEventsBound = false;
+    function initStaffAnalyticsFilters() {
+        if (staffFilterEventsBound) return;
+        staffFilterEventsBound = true;
+        ['staffFilterAcademicYear', 'staffFilterSemester'].forEach(id => {
+            document.getElementById(id)?.addEventListener('change', () => {
+                if (!isEventCoordinatorRole()) loadAnalytics();
+            });
+        });
+        document.getElementById('staffFilterReset')?.addEventListener('click', () => {
+            ['staffFilterAcademicYear', 'staffFilterSemester'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.value = '';
+            });
+            if (!isEventCoordinatorRole()) loadAnalytics();
+        });
+    }
+
     async function loadAnalytics() {
         try {
             const stdEl = document.getElementById('staffAnalyticsStandard');
@@ -686,9 +727,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
             if (ecEl) ecEl.style.display = 'none';
             if (stdEl) stdEl.style.display = 'block';
+            initStaffAnalyticsFilters();
 
             // Show class info banner
-            const infoEl = document.getElementById('analyticsClassInfo');
+            const infoEl = document.getElementById('analyticsClassInfoText') || document.getElementById('analyticsClassInfo');
             if (infoEl) {
                 const parts = [
                     dept    ? `Department: ${dept}` : null,
@@ -698,51 +740,69 @@ document.addEventListener('DOMContentLoaded', async () => {
                 infoEl.textContent = parts.join('  ·  ') || 'Analytics — all assigned classes';
             }
 
-            // Filter allODs to only this staff's dept + section + year
-            const myDept = (dept || '').trim().toLowerCase();
-            const mySec  = (section || '').trim().toLowerCase();
-            const myYear = String(year || '').trim();
+            const params = new URLSearchParams();
+            const acYr = document.getElementById('staffFilterAcademicYear')?.value || '';
+            const semV = document.getElementById('staffFilterSemester')?.value || '';
+            if (acYr) params.append('academicYear', acYr);
+            if (semV) params.append('semester', semV);
+            if (currentPeriod && currentPeriod !== 'all') params.append('period', currentPeriod);
+            params.append('_', Date.now().toString());
 
-            const scopedODs = (allODs || []).filter(o => {
-                const oDept = (o.department || o.Department || '').trim().toLowerCase();
-                const oSec  = (o.section    || o.Section    || '').trim().toLowerCase();
-                const oYear = String(o.year ?? o.Year ?? '').trim();
-                const deptOk = myDept ? oDept === myDept : true;
-                const secOk  = mySec  ? oSec  === mySec  : true;
-                const yearOk = myYear ? oYear === myYear : true;
-                return deptOk && secOk && yearOk;
-            });
-
-            renderStaffAnalytics(scopedODs);
+            const res = await authFetch(`${API_BASE}/api/OdApply/Analytics/${encodeURIComponent(dept)}?${params.toString()}`, { cache: 'no-store' });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                showToast('error', err.message || 'Failed to load analytics');
+                return;
+            }
+            const summary = await res.json();
+            setSelectOptionsKeepingValue(
+                document.getElementById('staffFilterAcademicYear'),
+                'All Academic Years',
+                summary.availableAcademicYears || []
+            );
+            setSelectOptionsKeepingValue(
+                document.getElementById('staffFilterSemester'),
+                'All Semesters',
+                summary.availableSemesters || [],
+                s => `Semester ${s}`
+            );
+            renderStaffAnalyticsFromSummary(summary);
         } catch (err) {
             console.error('Analytics error:', err);
             showToast('error', 'Network error loading analytics');
         }
     }
 
-    function renderStaffAnalytics(ods) {
+    function renderStaffAnalyticsFromSummary(summary) {
         const tc = chartTextColor();
         const gc = chartGridColor();
 
+        const totalApps = summary?.totalOdApplications ?? 0;
+        const approvedCount = summary?.approvedOds ?? 0;
+        const pendingCount = summary?.pendingOds ?? 0;
+        const rejectedCount = summary?.rejectedOds ?? 0;
+        const noActionCount = summary?.noActionOds ?? 0;
+        const soloCount = summary?.soloOdCount ?? 0;
+        const groupCount = summary?.groupOdCount ?? 0;
+
+        const totalsBadge = document.getElementById('staffAnalyticsTotalsBadge');
+        if (totalsBadge) {
+            totalsBadge.textContent = `${totalApps} Total · ${approvedCount} Approved · ${pendingCount} Pending · ${rejectedCount} Rejected`;
+        }
+
         // ── BOX 1: OD Application Trend (monthly line chart) ──
-        const monthMap = {};
-        ods.forEach(o => {
-            const raw = o.appliedDate ?? o.AppliedDate ?? o.fromDate ?? o.FromDate;
-            if (!raw) return;
-            const d = new Date(raw);
-            if (isNaN(d)) return;
-            const key = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
-            monthMap[key] = (monthMap[key] || 0) + 1;
+        const monthlyTrend = Array.isArray(summary?.monthlyTrend) ? summary.monthlyTrend : [];
+        const trendLabels = monthlyTrend.map(item => {
+            const parts = String(item.monthKey || '').split('-');
+            if (parts.length === 2) {
+                return new Date(+parts[0], +parts[1] - 1, 1).toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
+            }
+            return item.monthKey || '';
         });
-        const sortedMonths = Object.keys(monthMap).sort().slice(-12);
-        const trendLabels  = sortedMonths.map(k => {
-            const [y, m] = k.split('-');
-            return new Date(+y, +m-1, 1).toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
-        });
-        const trendData = sortedMonths.map(k => monthMap[k]);
+        const trendData = monthlyTrend.map(item => item.count ?? 0);
 
         const trendBadge = document.getElementById('trendBadge');
-        if (trendBadge) trendBadge.textContent = `${ods.length} total`;
+        if (trendBadge) trendBadge.textContent = `${totalApps} total`;
 
         const trendCtx = document.getElementById('odTrendChart');
         if (trendCtx && window.Chart) {
@@ -776,21 +836,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         // ── BOX 2: OD Status Breakdown (Horizontal Bar Chart) ──
-        const statusCounts = { Approved: 0, Pending: 0, Rejected: 0, 'No Action': 0 };
-        ods.forEach(o => {
-            const fs = (o.facultyStatus || o.FacultyStatus || '').toLowerCase();
-            const hs = (o.hodStatus    || o.HodStatus    || '').toLowerCase();
-            if (fs === 'approved' && hs === 'approved') statusCounts['Approved']++;
-            else if (fs === 'rejected' || hs === 'rejected') statusCounts['Rejected']++;
-            else if (fs === 'pending' || hs === 'pending') statusCounts['Pending']++;
-            else statusCounts['No Action']++;
-        });
+        const statusCounts = { Approved: approvedCount, Pending: pendingCount, Rejected: rejectedCount, 'No Action': noActionCount };
         const statusLabels = ['Approved', 'Pending', 'Rejected', 'No Action'];
         const statusData   = statusLabels.map(k => statusCounts[k]);
         const statusColors = { Approved: '#10b981', Pending: '#f59e0b', Rejected: '#f43f5e', 'No Action': '#64748b' };
 
         const statusBadge = document.getElementById('statusBadge');
-        if (statusBadge) statusBadge.textContent = statusCounts['Approved'] + ' approved';
+        if (statusBadge) statusBadge.textContent = approvedCount + ' approved';
 
         const statusCtx = document.getElementById('odStatusChart');
         if (statusCtx && window.Chart) {
@@ -837,12 +889,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         // ── BOX 3: Individual vs Group OD ──
-        let soloCount = 0, groupCount = 0;
-        ods.forEach(o => {
-            const gn = (o.groupName ?? o.GroupName ?? '');
-            if (gn && String(gn).trim()) groupCount++; else soloCount++;
-        });
-
         const breakdownBadge = document.getElementById('breakdownBadge');
         if (breakdownBadge) breakdownBadge.textContent = `${groupCount} group`;
 
@@ -2760,13 +2806,13 @@ document.addEventListener('DOMContentLoaded', async () => {
                                 course: s.course || null,
                                 year: s.year || null,
                                 section: s.section || null,
-                                addedBy: s.addedBy || s.AddedBy || s.updatedByName || s.createdByName || null,
+                                addedBy: [s.addedBy, s.AddedBy, s.updatedByName, s.createdByName].find(v => v && String(v).trim().toLowerCase() !== 'system') || null,
                                 createdByRole: s.createdByRole || s.CreatedByRole || null,
                                 createdById: s.createdById ?? s.CreatedById ?? null,
-                                createdByName: s.createdByName || s.CreatedByName || null,
+                                createdByName: (s.createdByName || s.CreatedByName || '').trim().toLowerCase() === 'system' ? null : (s.createdByName || s.CreatedByName || null),
                                 updatedByRole: s.updatedByRole || s.UpdatedByRole || null,
                                 updatedById: s.updatedById ?? s.UpdatedById ?? null,
-                                updatedByName: s.updatedByName || s.UpdatedByName || null
+                                updatedByName: (s.updatedByName || s.UpdatedByName || '').trim().toLowerCase() === 'system' ? null : (s.updatedByName || s.UpdatedByName || null)
                             });
                         }
                     });
@@ -2947,12 +2993,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('calendarNextBtn')?.addEventListener('click', () => {
         if (calMonthIndex < calMonthKeys.length - 1) { calMonthIndex++; renderCalendarMonth(); }
     });
-    document.getElementById('calendarRefreshBtn')?.addEventListener('click', () => {
+    document.getElementById('calendarRefreshBtn')?.addEventListener('click', async () => {
         const todayKey = new Date().toISOString().slice(0, 7);
         const idx = calMonthKeys.indexOf(todayKey);
         if (idx >= 0) {
             calMonthIndex = idx;
         }
+        calendarOverridesLoaded = false;
+        await loadCalendarOverrides();
         renderCalendarMonth();
     });
 
@@ -3030,8 +3078,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const listEl = document.getElementById('dayDetailList');
         if (listEl) {
-            const creator = special?.createdByName || '';
-            const editor = special?.updatedByName || special?.addedBy || '';
+            const creatorRaw = special?.createdByName || '';
+            const editorRaw = special?.updatedByName || special?.addedBy || '';
+            const creator = creatorRaw.trim().toLowerCase() === 'system' ? '' : creatorRaw;
+            const editor = editorRaw.trim().toLowerCase() === 'system' ? '' : editorRaw;
             let attrHtml = '';
             if (special && (creator || editor)) {
                 const parts = [];
@@ -3181,6 +3231,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 : null;
             const rangeInfo = findSpecialDayRange(curDate, special, dept, year, section);
             openAddCalendarModalWithData({
+                id: special?.id || null,
                 fromDate: rangeInfo.fromDate,
                 toDate: rangeInfo.toDate,
                 dayType: rangeInfo.dayType,
@@ -3261,6 +3312,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
+                        id: special?.id || null,
                         fromDate: rangeInfo.fromDate,
                         toDate: rangeInfo.toDate,
                         date: curDate,
@@ -3375,6 +3427,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
                 const staffCourse = (localStorage.getItem('userCategory') || localStorage.getItem('userCourse') || '').trim() || null;
                 const payload = {
+                    id: editingOriginalData?.id || null,
                     fromDate,
                     toDate,
                     dayType,
@@ -3383,7 +3436,6 @@ document.addEventListener('DOMContentLoaded', async () => {
                     course: staffCourse,
                     year: year ? parseInt(year, 10) : null,
                     section: section || null,
-                    addedBy: (localStorage.getItem('userName') || '').trim() || null,
                     originalName: editingOriginalData?.originalName || null,
                     originalFromDate: editingOriginalData?.originalFromDate || null,
                     originalToDate: editingOriginalData?.originalToDate || null

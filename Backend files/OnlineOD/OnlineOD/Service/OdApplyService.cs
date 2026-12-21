@@ -167,15 +167,232 @@ namespace OnlineOD.Service
         }
 
         // Analytics report — supports department (HOD), class (Dept+Year+Section for Class Staff),
-        // and competition type (Dept+CompetitionTypeId for Event Coordinator).
-        public async Task<AnalyticsSummaryDto> GetAnalyticsAsync(string department, string? section = null, int? year = null, int? competitionTypeId = null)
+        private static (DateTime StartDt, DateTime EndDt, string StartStr, string EndStr)? TryParseAcademicYearRange(string? academicYear)
+        {
+            var clean = (academicYear ?? "").Trim();
+            if (string.IsNullOrEmpty(clean) || clean.Equals("all", StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            if (clean.Contains('-'))
+            {
+                var parts = clean.Split('-', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                if (parts.Length == 2 && int.TryParse(parts[0], out var y1) && int.TryParse(parts[1], out var y2))
+                {
+                    var startDt = new DateTime(y1, 6, 1);
+                    var endDt = new DateTime(y2, 5, 31, 23, 59, 59);
+                    return (startDt, endDt, startDt.ToString("yyyy-MM-dd"), endDt.ToString("yyyy-MM-dd"));
+                }
+            }
+            else if (int.TryParse(clean, out var singleYr) && singleYr >= 2000 && singleYr <= 2100)
+            {
+                var startDt = new DateTime(singleYr, 1, 1);
+                var endDt = new DateTime(singleYr, 12, 31, 23, 59, 59);
+                return (startDt, endDt, startDt.ToString("yyyy-MM-dd"), endDt.ToString("yyyy-MM-dd"));
+            }
+
+            return null;
+        }
+
+        private static string ResolveOdDateKey(string? fromDate, DateTime appliedDate)
+        {
+            if (DateTime.TryParse(fromDate, out var fd))
+                return fd.ToString("yyyy-MM-dd");
+            return appliedDate == default ? DateTime.Today.ToString("yyyy-MM-dd") : appliedDate.ToString("yyyy-MM-dd");
+        }
+
+        private static int ResolveOdSemester(string? category, int studentYear, int studentSemester, string refDateKey, List<AcademicSemester> academicSemesters)
+        {
+            var cleanCat = string.IsNullOrWhiteSpace(category) ? "UG" : category.Trim();
+            if (studentYear > 0 && academicSemesters.Count > 0)
+            {
+                var dateMatch = academicSemesters.FirstOrDefault(a =>
+                    string.Equals((a.Category ?? "").Trim(), cleanCat, StringComparison.OrdinalIgnoreCase) &&
+                    a.Year == studentYear &&
+                    string.Compare(a.StartDate, refDateKey, StringComparison.Ordinal) <= 0 &&
+                    string.Compare(a.EndDate, refDateKey, StringComparison.Ordinal) >= 0);
+
+                if (dateMatch != null && dateMatch.Semester > 0)
+                    return dateMatch.Semester;
+            }
+            return studentSemester;
+        }
+
+        private static string ToAcademicYearLabel(DateTime dt) =>
+            dt.Month >= 6 ? $"{dt.Year}-{dt.Year + 1}" : $"{dt.Year - 1}-{dt.Year}";
+
+        // Consolidated analytics summary for HOD, Class Coordinator, or Event Coordinator.
+        // Executes database-level filtering before computing charts, breakdowns, and dropdown metadata.
+        public async Task<AnalyticsSummaryDto> GetAnalyticsAsync(
+            string department,
+            string? section = null,
+            int? year = null,
+            int? competitionTypeId = null,
+            string? academicYear = null,
+            int? semester = null,
+            string? category = null,
+            string? classFilter = null,
+            string? eventName = null,
+            string? period = null)
         {
             var deptLower = (department ?? "").Trim().ToLower();
             var secLower = (section ?? "").Trim().ToLower();
+            var catLower = (category ?? "").Trim().ToLower();
+            var classLower = (classFilter ?? "").Trim().ToLower();
+            var eventLower = (eventName ?? "").Trim().ToLower();
+            if (secLower == "all") secLower = "";
+            if (catLower == "all") catLower = "";
+            if (classLower == "all") classLower = "";
+            if (eventLower == "all") eventLower = "";
 
+            var acRange = TryParseAcademicYearRange(academicYear);
+
+            DateTime? periodStartDt = null;
+            string? periodStartStr = null;
+            var cleanPeriod = (period ?? "").Trim().ToLower();
+            if (cleanPeriod == "week")
+            {
+                var now = DateTime.Today;
+                periodStartDt = now.AddDays(-(int)now.DayOfWeek);
+                periodStartStr = periodStartDt.Value.ToString("yyyy-MM-dd");
+            }
+            else if (cleanPeriod == "month")
+            {
+                periodStartDt = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+                periodStartStr = periodStartDt.Value.ToString("yyyy-MM-dd");
+            }
+            else if (cleanPeriod == "year")
+            {
+                periodStartDt = new DateTime(DateTime.Today.Year, 1, 1);
+                periodStartStr = periodStartDt.Value.ToString("yyyy-MM-dd");
+            }
+
+            // 1. Fetch department students (single lean projection) and configured academic semesters
+            var deptStudents = await _context.Students
+                .AsNoTracking()
+                .Where(s => s.Department != null && s.Department.Trim().ToLower() == deptLower)
+                .Select(s => new { s.StudentId, s.Name, s.RegisterNumber, s.Department, s.Section, s.Year, s.semester, s.Category })
+                .ToListAsync();
+
+            var academicSemesters = await _context.AcademicSemesters
+                .AsNoTracking()
+                .ToListAsync();
+
+            var studentByReg = deptStudents
+                .Where(s => !string.IsNullOrWhiteSpace(s.RegisterNumber))
+                .GroupBy(s => s.RegisterNumber!.Trim().ToLower())
+                .ToDictionary(g => g.Key, g => g.First());
+            var studentById = deptStudents.ToDictionary(s => s.StudentId);
+
+            // Compute available filter options from actual DB records for this department/class
+            var availableStudyYears = deptStudents
+                .Where(s => s.Year > 0
+                    && (string.IsNullOrEmpty(secLower) || (s.Section ?? "").Trim().ToLower() == secLower)
+                    && (string.IsNullOrEmpty(catLower) || (s.Category ?? "UG").Trim().ToLower() == catLower))
+                .Select(s => s.Year)
+                .Union(academicSemesters.Where(a => a.Year > 0 && (string.IsNullOrEmpty(catLower) || (a.Category ?? "UG").Trim().ToLower() == catLower)).Select(a => a.Year))
+                .Distinct()
+                .OrderBy(y => y)
+                .ToList();
+
+            var availableSemesters = deptStudents
+                .Where(s => s.semester > 0
+                    && (!year.HasValue || year.Value <= 0 || s.Year == year.Value)
+                    && (string.IsNullOrEmpty(catLower) || (s.Category ?? "UG").Trim().ToLower() == catLower))
+                .Select(s => s.semester)
+                .Union(academicSemesters
+                    .Where(a => a.Semester > 0
+                        && (!year.HasValue || year.Value <= 0 || a.Year == year.Value)
+                        && (string.IsNullOrEmpty(catLower) || (a.Category ?? "UG").Trim().ToLower() == catLower))
+                    .Select(a => a.Semester))
+                .Distinct()
+                .OrderBy(sem => sem)
+                .ToList();
+
+            var availableSections = deptStudents
+                .Select(s => (s.Section ?? "").Trim().ToUpper())
+                .Where(s => !string.IsNullOrEmpty(s))
+                .Distinct()
+                .OrderBy(s => s)
+                .ToList();
+
+            var availableCategories = deptStudents
+                .Select(s => (s.Category ?? "UG").Trim().ToUpper())
+                .Where(c => !string.IsNullOrEmpty(c))
+                .Distinct()
+                .OrderBy(c => c)
+                .ToList();
+
+            // Base department/competition scope metadata query for dropdown options (Academic Years, Classes, Events)
+            var scopeMetaQuery = _context.OdApplies
+                .AsNoTracking()
+                .Where(o => o.department != null && o.department.Trim().ToLower() == deptLower);
+
+            if (competitionTypeId.HasValue)
+            {
+                scopeMetaQuery = scopeMetaQuery.Where(o => o.RequiresEventCoordinatorAck
+                    && o.CompetitionTypeId == competitionTypeId.Value
+                    && o.EventCoordinatorStatus != null
+                    && o.EventCoordinatorStatus != "Not Assigned");
+            }
+
+            var scopeMetaRows = await scopeMetaQuery
+                .Select(o => new { o.department, o.Section, o.Event, o.FromDate, o.AppliedDate })
+                .ToListAsync();
+
+            var availableClasses = scopeMetaRows
+                .Select(o => (o.department ?? "").Trim())
+                .Where(d => !string.IsNullOrEmpty(d))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(d => d)
+                .ToList();
+
+            foreach (var s in scopeMetaRows.Select(o => (o.Section ?? "").Trim().ToUpper()).Where(s => !string.IsNullOrEmpty(s)))
+            {
+                if (!availableSections.Contains(s)) availableSections.Add(s);
+            }
+            availableSections.Sort();
+
+            var availableEvents = scopeMetaRows
+                .Select(o => (o.Event ?? "").Trim())
+                .Where(e => !string.IsNullOrEmpty(e))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(e => e)
+                .ToList();
+
+            var acYearSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var nowYr = DateTime.Today.Year;
+            acYearSet.Add($"{nowYr - 1}-{nowYr}");
+            acYearSet.Add($"{nowYr}-{nowYr + 1}");
+            foreach (var row in scopeMetaRows)
+            {
+                var refDt = DateTime.TryParse(row.FromDate, out var fd) ? fd : row.AppliedDate;
+                if (refDt != default) acYearSet.Add(ToAcademicYearLabel(refDt));
+            }
+            var availableAcademicYears = acYearSet.OrderByDescending(x => x).ToList();
+
+            // 2. Determine matching students at DB-level for class/year/section/category filters
+            bool hasStudentFilters = !string.IsNullOrEmpty(secLower) || (year.HasValue && year.Value > 0) || !string.IsNullOrEmpty(catLower);
+            var matchingStudentList = deptStudents
+                .Where(s => (string.IsNullOrEmpty(secLower) || (s.Section ?? "").Trim().ToLower() == secLower)
+                         && (!year.HasValue || year.Value <= 0 || s.Year == year.Value)
+                         && (string.IsNullOrEmpty(catLower) || (s.Category ?? "UG").Trim().ToLower() == catLower))
+                .ToList();
+
+            var matchingStudentIds = matchingStudentList.Select(s => s.StudentId).ToHashSet();
+            var matchingRegs = matchingStudentList
+                .Select(s => (s.RegisterNumber ?? "").Trim().ToLower())
+                .Where(r => !string.IsNullOrEmpty(r))
+                .ToHashSet();
+
+            // 3. Apply database-level query predicates directly on OdApplies
             var odQuery = _context.OdApplies
                 .AsNoTracking()
                 .Where(o => o.department != null && o.department.Trim().ToLower() == deptLower);
+
+            if (!string.IsNullOrEmpty(classLower))
+            {
+                odQuery = odQuery.Where(o => o.department != null && o.department.Trim().ToLower() == classLower);
+            }
 
             if (competitionTypeId.HasValue)
             {
@@ -185,7 +402,65 @@ namespace OnlineOD.Service
                     && o.EventCoordinatorStatus != "Not Assigned");
             }
 
-            var allDeptOds = await odQuery
+            if (!string.IsNullOrEmpty(eventLower))
+            {
+                odQuery = odQuery.Where(o => o.Event != null && o.Event.Trim().ToLower() == eventLower);
+            }
+
+            if (acRange.HasValue)
+            {
+                var sStr = acRange.Value.StartStr;
+                var eStr = acRange.Value.EndStr;
+                var sDt = acRange.Value.StartDt;
+                var eDt = acRange.Value.EndDt;
+                odQuery = odQuery.Where(o =>
+                    (!string.IsNullOrEmpty(o.FromDate) && string.Compare(o.FromDate, sStr) >= 0 && string.Compare(o.FromDate, eStr) <= 0) ||
+                    (string.IsNullOrEmpty(o.FromDate) && o.AppliedDate >= sDt && o.AppliedDate <= eDt));
+            }
+
+            if (periodStartStr != null && periodStartDt.HasValue)
+            {
+                var pStr = periodStartStr;
+                var pDt = periodStartDt.Value;
+                odQuery = odQuery.Where(o =>
+                    (!string.IsNullOrEmpty(o.FromDate) && string.Compare(o.FromDate, pStr) >= 0) ||
+                    o.AppliedDate >= pDt);
+            }
+
+            if (hasStudentFilters)
+            {
+                var stuIdsSql = matchingStudentIds.ToList();
+                var regsSql = matchingRegs.ToList();
+                odQuery = odQuery.Where(o =>
+                    o.IsGroupOd ||
+                    stuIdsSql.Contains(o.StudentId) ||
+                    (o.registerNumber != null && regsSql.Contains(o.registerNumber.Trim().ToLower())));
+            }
+
+            if (semester.HasValue && semester.Value > 0)
+            {
+                int targetSem = semester.Value;
+                var matchingSemConfigs = academicSemesters
+                    .Where(a => a.Semester == targetSem
+                        && (!year.HasValue || year.Value <= 0 || a.Year == year.Value)
+                        && (string.IsNullOrEmpty(catLower) || (a.Category ?? "UG").Trim().ToLower() == catLower))
+                    .ToList();
+                var stuSemIds = matchingStudentList.Where(s => s.semester == targetSem).Select(s => s.StudentId).ToHashSet();
+                var stuSemRegs = matchingStudentList.Where(s => s.semester == targetSem && !string.IsNullOrWhiteSpace(s.RegisterNumber))
+                    .Select(s => s.RegisterNumber!.Trim().ToLower()).ToHashSet();
+
+                if (matchingSemConfigs.Count == 0)
+                {
+                    var idsList = stuSemIds.ToList();
+                    var regsList = stuSemRegs.ToList();
+                    odQuery = odQuery.Where(o =>
+                        o.IsGroupOd ||
+                        idsList.Contains(o.StudentId) ||
+                        (o.registerNumber != null && regsList.Contains(o.registerNumber.Trim().ToLower())));
+                }
+            }
+
+            var filteredOds = await odQuery
                 .Select(o => new
                 {
                     o.OdId,
@@ -197,51 +472,65 @@ namespace OnlineOD.Service
                     o.CollegeIndustry,
                     o.FromDate,
                     o.ToDate,
+                    o.AppliedDate,
+                    o.FacultyStatus,
+                    o.HodStatus,
                     o.IsGroupOd,
+                    o.GroupName,
                     o.RegisterNumbers
                 })
                 .ToListAsync();
 
-            var deptStudents = await _context.Students
-                .AsNoTracking()
-                .Where(s => s.Department != null && s.Department.Trim().ToLower() == deptLower)
-                .Select(s => new { s.StudentId, s.Name, s.RegisterNumber, s.Section, s.Year })
-                .ToListAsync();
-
-            var studentByReg = deptStudents
-                .Where(s => !string.IsNullOrWhiteSpace(s.RegisterNumber))
-                .GroupBy(s => s.RegisterNumber!.Trim().ToLower())
-                .ToDictionary(g => g.Key, g => g.First());
-            var studentById = deptStudents.ToDictionary(s => s.StudentId);
-
-            // If scoped by year and/or section, filter ODs & certificates strictly
-            bool scopeClass = !string.IsNullOrEmpty(secLower) || (year.HasValue && year.Value > 0);
-            var matchingRegs = deptStudents
-                .Where(s => (string.IsNullOrEmpty(secLower) || (s.Section ?? "").Trim().ToLower() == secLower)
-                         && (!year.HasValue || year.Value <= 0 || s.Year == year.Value))
-                .Select(s => (s.RegisterNumber ?? "").Trim().ToLower())
-                .Where(r => !string.IsNullOrEmpty(r))
-                .ToHashSet();
-
-            if (scopeClass)
+            // Final exact check for Group OD membership + configured AcademicSemester vs Student.semester resolution
+            bool hasSemesterFilter = semester.HasValue && semester.Value > 0;
+            if (hasStudentFilters || hasSemesterFilter)
             {
-                allDeptOds = allDeptOds.Where(o =>
+                filteredOds = filteredOds.Where(o =>
                 {
-                    var appReg = (o.registerNumber ?? "").Trim().ToLower();
-                    if (matchingRegs.Contains(appReg)) return true;
+                    var refDateKey = ResolveOdDateKey(o.FromDate, o.AppliedDate);
+
+                    bool StudentMatches((int StudentId, string? Reg, string? Sec, int Yr, int Sem, string? Cat)? st, string? fallbackSec)
+                    {
+                        var effSec = (st?.Sec ?? fallbackSec ?? "").Trim().ToLower();
+                        var effCat = (st?.Cat ?? "UG").Trim().ToLower();
+                        var effYr = st?.Yr ?? 0;
+                        var effSem = ResolveOdSemester(st?.Cat, effYr, st?.Sem ?? 0, refDateKey, academicSemesters);
+
+                        if (!string.IsNullOrEmpty(secLower) && effSec != secLower) return false;
+                        if (year.HasValue && year.Value > 0 && effYr != year.Value) return false;
+                        if (!string.IsNullOrEmpty(catLower) && effCat != catLower) return false;
+                        if (hasSemesterFilter && effSem != semester!.Value) return false;
+                        return true;
+                    }
+
+                    (int StudentId, string? Reg, string? Sec, int Yr, int Sem, string? Cat)? ToTuple(int sid)
+                        => studentById.TryGetValue(sid, out var s) ? (s.StudentId, s.RegisterNumber, s.Section, s.Year, s.semester, s.Category) : null;
+                    (int StudentId, string? Reg, string? Sec, int Yr, int Sem, string? Cat)? ToTupleByReg(string? r)
+                    {
+                        var k = (r ?? "").Trim().ToLower();
+                        return (!string.IsNullOrEmpty(k) && studentByReg.TryGetValue(k, out var s))
+                            ? (s.StudentId, s.RegisterNumber, s.Section, s.Year, s.semester, s.Category)
+                            : null;
+                    }
+
+                    var appStu = ToTuple(o.StudentId) ?? ToTupleByReg(o.registerNumber);
+                    if (StudentMatches(appStu, o.Section)) return true;
+
                     if (o.IsGroupOd && !string.IsNullOrWhiteSpace(o.RegisterNumbers))
-                        return ParseList(o.RegisterNumbers).Any(m => matchingRegs.Contains(m.ToLower()));
+                    {
+                        return ParseList(o.RegisterNumbers).Any(m => StudentMatches(ToTupleByReg(m), o.Section));
+                    }
                     return false;
                 }).ToList();
             }
 
-            var odMap = allDeptOds.ToDictionary(o => o.OdId);
+            var odMap = filteredOds.ToDictionary(o => o.OdId);
 
             var certsQuery = _context.OdCertificates
                 .AsNoTracking()
                 .Where(c => !string.IsNullOrEmpty(c.CertificatePhotoUrl));
 
-            if (odMap.Count > 0 && odMap.Count <= 50)
+            if (odMap.Count > 0 && odMap.Count <= 200)
             {
                 var odIds = odMap.Keys.ToList();
                 certsQuery = certsQuery.Where(c => odIds.Contains(c.OdId));
@@ -261,10 +550,78 @@ namespace OnlineOD.Service
                     .Where(c => odMap.ContainsKey(c.OdId))
                     .ToList();
 
-            if (scopeClass)
+            if (hasStudentFilters || hasSemesterFilter)
             {
-                certs = certs.Where(c => matchingRegs.Contains((c.RegisterNumber ?? "").Trim().ToLower())).ToList();
+                certs = certs.Where(c =>
+                {
+                    var o = odMap[c.OdId];
+                    var regK = (c.RegisterNumber ?? "").Trim().ToLower();
+                    studentByReg.TryGetValue(regK, out var s);
+                    var refDateKey = ResolveOdDateKey(o.FromDate, o.AppliedDate);
+                    var effSec = (s?.Section ?? o.Section ?? "").Trim().ToLower();
+                    var effCat = (s?.Category ?? "UG").Trim().ToLower();
+                    var effYr = s?.Year ?? 0;
+                    var effSem = ResolveOdSemester(s?.Category, effYr, s?.semester ?? 0, refDateKey, academicSemesters);
+
+                    if (!string.IsNullOrEmpty(secLower) && effSec != secLower) return false;
+                    if (year.HasValue && year.Value > 0 && effYr != year.Value) return false;
+                    if (!string.IsNullOrEmpty(catLower) && effCat != catLower) return false;
+                    if (hasSemesterFilter && effSem != semester!.Value) return false;
+                    return true;
+                }).ToList();
             }
+
+            // Compute status & type counts + charts from the SAME filtered dataset
+            int approvedOds = 0, rejectedOds = 0, pendingOds = 0, noActionOds = 0;
+            int soloOdCount = 0, groupOdCount = 0;
+            var monthCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+            var secYearCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var o in filteredOds)
+            {
+                var fs = (o.FacultyStatus ?? "").Trim().ToLowerInvariant();
+                var hs = (o.HodStatus ?? "").Trim().ToLowerInvariant();
+                if (fs == "approved" && hs == "approved") approvedOds++;
+                else if (fs == "rejected" || hs == "rejected") rejectedOds++;
+                else if (fs == "pending" || hs == "pending") pendingOds++;
+                else noActionOds++;
+
+                if (o.IsGroupOd || !string.IsNullOrWhiteSpace(o.GroupName)) groupOdCount++;
+                else soloOdCount++;
+
+                DateTime trendDt = o.AppliedDate != default
+                    ? o.AppliedDate
+                    : (DateTime.TryParse(o.FromDate, out var fd) ? fd : default);
+                if (trendDt != default)
+                {
+                    var mKey = $"{trendDt:yyyy-MM}";
+                    monthCounts[mKey] = monthCounts.TryGetValue(mKey, out var mc) ? mc + 1 : 1;
+                }
+
+                studentById.TryGetValue(o.StudentId, out var stuInfo);
+                if (stuInfo == null && !string.IsNullOrWhiteSpace(o.registerNumber))
+                    studentByReg.TryGetValue(o.registerNumber.Trim().ToLower(), out stuInfo);
+
+                var sVal = (stuInfo?.Section ?? o.Section ?? "").Trim();
+                var yVal = stuInfo?.Year ?? 0;
+                var label = (!string.IsNullOrEmpty(sVal) && yVal > 0) ? $"Yr{yVal}-Sec{sVal}"
+                    : !string.IsNullOrEmpty(sVal) ? $"Sec-{sVal}"
+                    : yVal > 0 ? $"Yr{yVal}"
+                    : "Unknown";
+                secYearCounts[label] = secYearCounts.TryGetValue(label, out var sc) ? sc + 1 : 1;
+            }
+
+            var monthlyTrend = monthCounts
+                .OrderBy(kv => kv.Key, StringComparer.Ordinal)
+                .TakeLast(12)
+                .Select(kv => new AnalyticsMonthTrendDto { MonthKey = kv.Key, Count = kv.Value })
+                .ToList();
+
+            var sectionYearCounts = secYearCounts
+                .OrderByDescending(kv => kv.Value)
+                .Take(10)
+                .Select(kv => new AnalyticsSectionYearCountDto { Label = kv.Key, Count = kv.Value })
+                .ToList();
 
             var regNumbers = certs.Select(c => (c.RegisterNumber ?? "").Trim().ToLower()).Where(r => r.Length > 0).Distinct().ToList();
             var students = new List<AnalyticsStudentEntryDto>();
@@ -316,7 +673,7 @@ namespace OnlineOD.Service
                 .OrderByDescending(e => e.Count)
                 .ToList();
 
-            var odCountByCompany = allDeptOds
+            var odCountByCompany = filteredOds
                 .GroupBy(o => string.IsNullOrWhiteSpace(o.CollegeIndustry) ? "Unspecified" : o.CollegeIndustry!.Trim())
                 .ToDictionary(
                     g => g.Key,
@@ -347,15 +704,30 @@ namespace OnlineOD.Service
                 TotalEvents = eventCounts.Count,
                 TotalParticipants = regNumbers.Count,
                 TotalCertificates = certs.Count,
-                TotalOdApplications = allDeptOds.Count,
+                TotalOdApplications = filteredOds.Count,
+                ApprovedOds = approvedOds,
+                RejectedOds = rejectedOds,
+                PendingOds = pendingOds,
+                NoActionOds = noActionOds,
+                SoloOdCount = soloOdCount,
+                GroupOdCount = groupOdCount,
                 ParticipatedCount = participated,
                 FirstPrizeCount = first,
                 SecondPrizeCount = second,
                 ThirdPrizeCount = third,
                 OtherCount = other,
+                MonthlyTrend = monthlyTrend,
+                SectionYearCounts = sectionYearCounts,
                 EventCounts = eventCounts,
                 CompanyCounts = companyCounts,
-                Students = students.OrderByDescending(s => s.FromDate).ToList()
+                Students = students.OrderByDescending(s => s.FromDate).ToList(),
+                AvailableAcademicYears = availableAcademicYears,
+                AvailableStudyYears = availableStudyYears,
+                AvailableSemesters = availableSemesters,
+                AvailableSections = availableSections,
+                AvailableCategories = availableCategories,
+                AvailableClasses = availableClasses,
+                AvailableEvents = availableEvents
             };
         }
 
@@ -363,6 +735,7 @@ namespace OnlineOD.Service
             int staffId,
             string? academicYear = null,
             int? studentYear = null,
+            int? semester = null,
             string? section = null,
             string? eventName = null)
         {
@@ -391,13 +764,111 @@ namespace OnlineOD.Service
             var deptLower = (staff.Department ?? "").Trim().ToLower();
             var ctId = staff.CompetitionTypeId.Value;
 
-            var compOds = await _context.OdApplies
+            var deptStudents = await _context.Students
+                .AsNoTracking()
+                .Where(s => (s.Department ?? "").Trim().ToLower() == deptLower)
+                .Select(s => new { s.StudentId, s.Name, s.RegisterNumber, s.Section, s.Year, s.semester, s.Category })
+                .ToListAsync();
+
+            var academicSemesters = await _context.AcademicSemesters
+                .AsNoTracking()
+                .ToListAsync();
+
+            var stuById = deptStudents.ToDictionary(s => s.StudentId);
+            var stuByReg = deptStudents
+                .Where(s => !string.IsNullOrWhiteSpace(s.RegisterNumber))
+                .GroupBy(s => s.RegisterNumber!.Trim().ToLower())
+                .ToDictionary(g => g.Key, g => g.First());
+
+            var acRange = TryParseAcademicYearRange(academicYear);
+            var cleanSec = (section ?? "").Trim().ToLower();
+            var cleanEvent = (eventName ?? "").Trim().ToLower();
+            if (cleanSec == "all") cleanSec = "";
+            if (cleanEvent == "all") cleanEvent = "";
+
+            var baseQuery = _context.OdApplies
                 .AsNoTracking()
                 .Where(o => o.RequiresEventCoordinatorAck
                     && o.CompetitionTypeId == ctId
                     && (o.department ?? "").Trim().ToLower() == deptLower
                     && o.EventCoordinatorStatus != null
-                    && o.EventCoordinatorStatus != "Not Assigned")
+                    && o.EventCoordinatorStatus != "Not Assigned");
+
+            var metaRows = await baseQuery
+                .Select(o => new { o.Section, o.Event, o.FromDate, o.AppliedDate })
+                .ToListAsync();
+
+            var acYearSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var nowYr = DateTime.Today.Year;
+            acYearSet.Add($"{nowYr - 1}-{nowYr}");
+            acYearSet.Add($"{nowYr}-{nowYr + 1}");
+            foreach (var r in metaRows)
+            {
+                var refDt = DateTime.TryParse(r.FromDate, out var fd) ? fd : r.AppliedDate;
+                if (refDt != default) acYearSet.Add(ToAcademicYearLabel(refDt));
+            }
+
+            var availableStudyYears = deptStudents
+                .Where(s => s.Year > 0)
+                .Select(s => s.Year)
+                .Union(academicSemesters.Where(a => a.Year > 0).Select(a => a.Year))
+                .Distinct().OrderBy(y => y).ToList();
+
+            var availableSemesters = deptStudents
+                .Where(s => s.semester > 0 && (!studentYear.HasValue || studentYear.Value <= 0 || s.Year == studentYear.Value))
+                .Select(s => s.semester)
+                .Union(academicSemesters
+                    .Where(a => a.Semester > 0 && (!studentYear.HasValue || studentYear.Value <= 0 || a.Year == studentYear.Value))
+                    .Select(a => a.Semester))
+                .Distinct().OrderBy(sem => sem).ToList();
+
+            var availableSections = deptStudents
+                .Select(s => (s.Section ?? "").Trim().ToUpper())
+                .Union(metaRows.Select(r => (r.Section ?? "").Trim().ToUpper()))
+                .Where(s => !string.IsNullOrEmpty(s))
+                .Distinct().OrderBy(s => s).ToList();
+
+            var availableEvents = metaRows
+                .Select(r => (r.Event ?? "").Trim())
+                .Where(e => !string.IsNullOrEmpty(e))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(e => e).ToList();
+
+            // Database-level filtering on OdApplies
+            var odQuery = baseQuery;
+            if (acRange.HasValue)
+            {
+                var sStr = acRange.Value.StartStr;
+                var eStr = acRange.Value.EndStr;
+                var sDt = acRange.Value.StartDt;
+                var eDt = acRange.Value.EndDt;
+                odQuery = odQuery.Where(o =>
+                    (!string.IsNullOrEmpty(o.FromDate) && string.Compare(o.FromDate, sStr) >= 0 && string.Compare(o.FromDate, eStr) <= 0) ||
+                    (string.IsNullOrEmpty(o.FromDate) && o.AppliedDate >= sDt && o.AppliedDate <= eDt));
+            }
+            if (!string.IsNullOrEmpty(cleanEvent))
+            {
+                odQuery = odQuery.Where(o => o.Event != null && o.Event.Trim().ToLower().Contains(cleanEvent));
+            }
+            if ((studentYear.HasValue && studentYear.Value > 0) || !string.IsNullOrEmpty(cleanSec))
+            {
+                var stuPreIds = deptStudents
+                    .Where(s => (!studentYear.HasValue || studentYear.Value <= 0 || s.Year == studentYear.Value)
+                             && (string.IsNullOrEmpty(cleanSec) || (s.Section ?? "").Trim().ToLower() == cleanSec))
+                    .Select(s => s.StudentId).ToList();
+                var stuPreRegs = deptStudents
+                    .Where(s => (!studentYear.HasValue || studentYear.Value <= 0 || s.Year == studentYear.Value)
+                             && (string.IsNullOrEmpty(cleanSec) || (s.Section ?? "").Trim().ToLower() == cleanSec)
+                             && !string.IsNullOrWhiteSpace(s.RegisterNumber))
+                    .Select(s => s.RegisterNumber!.Trim().ToLower()).ToList();
+
+                odQuery = odQuery.Where(o =>
+                    o.IsGroupOd ||
+                    stuPreIds.Contains(o.StudentId) ||
+                    (o.registerNumber != null && stuPreRegs.Contains(o.registerNumber.Trim().ToLower())));
+            }
+
+            var compOds = await odQuery
                 .Select(o => new
                 {
                     o.OdId,
@@ -419,69 +890,44 @@ namespace OnlineOD.Service
                 })
                 .ToListAsync();
 
-            var deptStudents = await _context.Students
-                .AsNoTracking()
-                .Where(s => (s.Department ?? "").Trim().ToLower() == deptLower)
-                .Select(s => new { s.StudentId, s.Name, s.RegisterNumber, s.Section, s.Year })
-                .ToListAsync();
-
-            var stuById = deptStudents.ToDictionary(s => s.StudentId);
-            var stuByReg = deptStudents
-                .Where(s => !string.IsNullOrWhiteSpace(s.RegisterNumber))
-                .GroupBy(s => s.RegisterNumber!.Trim().ToLower())
-                .ToDictionary(g => g.Key, g => g.First());
-
-            var cleanAcYear = (academicYear ?? "").Trim();
-            var cleanSec = (section ?? "").Trim().ToLower();
-            var cleanEvent = (eventName ?? "").Trim().ToLower();
-
-            // Apply optional filters (Academic Year e.g. "2025-2026" or "2026", Student Year, Section, Event)
+            bool hasSemFilter = semester.HasValue && semester.Value > 0;
             var filteredOds = compOds.Where(o =>
             {
+                var refDateKey = ResolveOdDateKey(o.FromDate, o.AppliedDate);
+
                 stuById.TryGetValue(o.StudentId, out var applicant);
                 if (applicant == null && !string.IsNullOrWhiteSpace(o.registerNumber))
                     stuByReg.TryGetValue(o.registerNumber.Trim().ToLower(), out applicant);
 
-                if (studentYear.HasValue && studentYear.Value > 0)
+                bool MemberMatches(int yr, string? sec, int stuSem, string? cat)
                 {
-                    bool yrOk = (applicant != null && applicant.Year == studentYear.Value)
-                        || (o.IsGroupOd && ParseList(o.RegisterNumbers).Any(m => stuByReg.TryGetValue(m.ToLower(), out var ms) && ms.Year == studentYear.Value));
-                    if (!yrOk) return false;
-                }
-
-                if (!string.IsNullOrEmpty(cleanSec) && cleanSec != "all")
-                {
-                    bool secOk = ((applicant?.Section ?? o.Section ?? "").Trim().ToLower() == cleanSec)
-                        || (o.IsGroupOd && ParseList(o.RegisterNumbers).Any(m => stuByReg.TryGetValue(m.ToLower(), out var ms) && (ms.Section ?? "").Trim().ToLower() == cleanSec));
-                    if (!secOk) return false;
-                }
-
-                if (!string.IsNullOrEmpty(cleanEvent) && cleanEvent != "all")
-                {
-                    if (!(o.Event ?? "").Trim().ToLower().Contains(cleanEvent))
-                        return false;
-                }
-
-                if (!string.IsNullOrEmpty(cleanAcYear) && !cleanAcYear.Equals("all", StringComparison.OrdinalIgnoreCase))
-                {
-                    DateTime refDate = DateTime.TryParse(o.FromDate, out var fd) ? fd : o.AppliedDate;
-                    if (cleanAcYear.Contains('-'))
+                    if (studentYear.HasValue && studentYear.Value > 0 && yr != studentYear.Value) return false;
+                    if (!string.IsNullOrEmpty(cleanSec) && (sec ?? "").Trim().ToLower() != cleanSec) return false;
+                    if (hasSemFilter)
                     {
-                        var parts = cleanAcYear.Split('-', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                        if (parts.Length == 2 && int.TryParse(parts[0], out var y1) && int.TryParse(parts[1], out var y2))
-                        {
-                            var startDt = new DateTime(y1, 6, 1);
-                            var endDt = new DateTime(y2, 5, 31);
-                            if (refDate.Date < startDt || refDate.Date > endDt) return false;
-                        }
+                        var effSem = ResolveOdSemester(cat, yr, stuSem, refDateKey, academicSemesters);
+                        if (effSem != semester!.Value) return false;
                     }
-                    else if (int.TryParse(cleanAcYear, out var singleYr))
-                    {
-                        if (refDate.Year != singleYr) return false;
-                    }
+                    return true;
                 }
 
-                return true;
+                if (applicant != null && MemberMatches(applicant.Year, applicant.Section ?? o.Section, applicant.semester, applicant.Category))
+                    return true;
+
+                if (applicant == null && (!studentYear.HasValue || studentYear.Value <= 0) && !hasSemFilter)
+                {
+                    if (string.IsNullOrEmpty(cleanSec) || (o.Section ?? "").Trim().ToLower() == cleanSec)
+                        return true;
+                }
+
+                if (o.IsGroupOd && !string.IsNullOrWhiteSpace(o.RegisterNumbers))
+                {
+                    return ParseList(o.RegisterNumbers).Any(m =>
+                        stuByReg.TryGetValue(m.ToLower(), out var ms) &&
+                        MemberMatches(ms.Year, ms.Section ?? o.Section, ms.semester, ms.Category));
+                }
+
+                return false;
             }).ToList();
 
             var odIds = filteredOds.Select(o => o.OdId).ToList();
@@ -537,7 +983,6 @@ namespace OnlineOD.Service
                 });
             }
 
-            // Include all participating student rows if requested, or EventCounts from ALL filtered competition ODs
             var eventCounts = filteredOds
                 .GroupBy(o => string.IsNullOrWhiteSpace(o.Event) ? "Unspecified" : o.Event!.Trim())
                 .Select(g => new AnalyticsEventCountDto
@@ -568,7 +1013,6 @@ namespace OnlineOD.Service
                 .OrderByDescending(c => c.OdCount)
                 .ToList();
 
-            // Year & Section Breakdowns
             var yearBreakdown = filteredOds
                 .GroupBy(o => stuById.TryGetValue(o.StudentId, out var a) ? a.Year : (stuByReg.TryGetValue((o.registerNumber ?? "").Trim().ToLower(), out var b) ? b.Year : 0))
                 .Where(g => g.Key > 0)
@@ -592,7 +1036,6 @@ namespace OnlineOD.Service
                 })
                 .ToList();
 
-            // All distinct participants across filtered ODs (Fallback entry list even before certs)
             var distinctParticipants = filteredOds
                 .SelectMany(o => o.IsGroupOd && !string.IsNullOrWhiteSpace(o.RegisterNumbers)
                     ? ParseList(o.RegisterNumbers)
@@ -628,7 +1071,12 @@ namespace OnlineOD.Service
                 CompanyCounts = companyCounts,
                 YearBreakdown = yearBreakdown,
                 SectionBreakdown = sectionBreakdown,
-                Students = certStudents.OrderByDescending(s => s.FromDate).ToList()
+                Students = certStudents.OrderByDescending(s => s.FromDate).ToList(),
+                AvailableAcademicYears = acYearSet.OrderByDescending(x => x).ToList(),
+                AvailableStudyYears = availableStudyYears,
+                AvailableSemesters = availableSemesters,
+                AvailableSections = availableSections,
+                AvailableEvents = availableEvents
             };
         }
 

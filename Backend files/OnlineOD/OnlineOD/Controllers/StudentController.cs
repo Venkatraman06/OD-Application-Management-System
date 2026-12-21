@@ -225,7 +225,7 @@ namespace OnlineOD.Controllers
                     semester = existing.semester,             // Locked
                     Category = existing.Category,             // Locked
                     IsActive = existing.IsActive,             // Locked
-                    DOB = dto.DOB != default(DateTime) ? dto.DOB : existing.DOB,
+                    DOB = (dto.DOB.HasValue && dto.DOB.Value != default(DateTime)) ? dto.DOB.Value : existing.DOB,
                     Email = !string.IsNullOrWhiteSpace(dto.Email) ? dto.Email.Trim() : existing.Email,
                     Password = !string.IsNullOrWhiteSpace(dto.Password) ? dto.Password : existing.Password
                 };
@@ -260,7 +260,7 @@ namespace OnlineOD.Controllers
                     Department = dto.Department,
                     Section = dto.Section,
                     Year = dto.Year,
-                    DOB = dto.DOB != default(DateTime) ? dto.DOB : existingStudentForAdmin.DOB,
+                    DOB = (dto.DOB.HasValue && dto.DOB.Value != default(DateTime)) ? dto.DOB.Value : existingStudentForAdmin.DOB,
                     semester = dto.semester != 0 ? dto.semester : existingStudentForAdmin.semester,
                     Category = string.IsNullOrWhiteSpace(dto.Category) ? (existingStudentForAdmin.Category ?? "UG") : dto.Category.Trim().ToUpper(),
                     Email = dto.Email,

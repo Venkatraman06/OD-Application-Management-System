@@ -429,6 +429,12 @@
                                 </select>
                             </div>
                             <div class="filter-group">
+                                <label for="ecFilterSemester">Semester</label>
+                                <select id="ecFilterSemester" class="analytics-filter-select">
+                                    <option value="">All Semesters</option>
+                                </select>
+                            </div>
+                            <div class="filter-group">
                                 <label for="ecFilterSection">Section</label>
                                 <select id="ecFilterSection" class="analytics-filter-select">
                                     <option value="">All Sections</option>
@@ -531,6 +537,24 @@
                 <!-- Analytics Class Info Banner -->
                 <div class="analytics-class-banner" id="analyticsClassBanner">
                     <span id="analyticsClassInfo">Loading class info...</span>
+                    <span class="analytics-summary-pill" id="staffAnalyticsTotalsBadge">0 Total · 0 Approved · 0 Pending</span>
+                </div>
+
+                <!-- Standard Class Coordinator Analytics Filters -->
+                <div class="analytics-filters-bar" id="staffAnalyticsFilters">
+                    <div class="filter-group">
+                        <label for="staffFilterAcademicYear">Academic Year</label>
+                        <select id="staffFilterAcademicYear" class="analytics-filter-select">
+                            <option value="">All Academic Years</option>
+                        </select>
+                    </div>
+                    <div class="filter-group">
+                        <label for="staffFilterSemester">Semester</label>
+                        <select id="staffFilterSemester" class="analytics-filter-select">
+                            <option value="">All Semesters</option>
+                        </select>
+                    </div>
+                    <button type="button" class="btn-secondary analytics-filter-reset" id="staffFilterReset">Reset</button>
                 </div>
 
                 <!-- Four-Box Analytics Grid -->

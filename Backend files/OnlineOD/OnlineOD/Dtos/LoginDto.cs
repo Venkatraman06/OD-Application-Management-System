@@ -37,7 +37,7 @@ namespace OnlineOD.Dtos
         public string Department { get; set; } = string.Empty;
         public string? Section { get; set; }
         public int Year { get; set; }
-        public DateTime DOB { get; set; }
+        public DateTime? DOB { get; set; }
         public int semester { get; set; }
         public string? Password { get; set; }
         public string? Email { get; set; }

@@ -26,8 +26,7 @@ namespace OnlineOD.Models
         [Required]
         public int Year { get; set; }
 
-        [Required]
-        public DateTime DOB { get; set; }
+        public DateTime? DOB { get; set; }
 
         [Required]
         public int semester { get; set; }
