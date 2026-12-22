@@ -230,7 +230,7 @@ using (var scope = app.Services.CreateScope())
             if (isPostgreSql)
             {
                 db.Database.ExecuteSqlRaw(@"
-                    // Only migrate old PK_WorkingDayOverrides (which was on Date) if Id column does not exist yet
+                    -- Only migrate old PK_WorkingDayOverrides (which was on Date) if Id column does not exist yet
                     DO $$
                     BEGIN
                         IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'WorkingDayOverrides' AND column_name = 'Id') THEN
