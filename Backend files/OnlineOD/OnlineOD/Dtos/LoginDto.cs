@@ -2,14 +2,23 @@ namespace OnlineOD.Dtos
 {
     public class StudentLoginDto
     {
-        public string RegisterNumber { get; set; }
-        public string Password { get; set; }
+        public string RegisterNumber { get; set; } = string.Empty;
+        public string Password { get; set; } = string.Empty;
     }
 
     public class StaffLoginDto
     {
-        public string Name { get; set; }
-        public string Password { get; set; }
+        public string? EmployeeNumber { get; set; }
+        public string? RollNumber { get; set; }
+        public string? Name { get; set; }
+        public string Password { get; set; } = string.Empty;
+
+        public string EffectiveEmployeeNumber =>
+            !string.IsNullOrWhiteSpace(EmployeeNumber)
+                ? EmployeeNumber.Trim()
+                : (!string.IsNullOrWhiteSpace(RollNumber)
+                    ? RollNumber.Trim()
+                    : (Name ?? string.Empty).Trim());
     }
 
     public class HodDto

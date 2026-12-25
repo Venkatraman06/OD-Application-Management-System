@@ -1635,12 +1635,26 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const ecBadgeClass = ecStatus === 'Approved' ? 'approved' : ecStatus === 'Rejected' ? 'rejected' : 'pending';
                 let html = `<span class="badge-${ecBadgeClass}">${escapeHtml(ecStatus)}</span>`;
                 if (ecName) html += ` <span style="margin-left:8px;opacity:0.85;">(${escapeHtml(ecName)})</span>`;
+                const ecRejRegs = (od.EventCoordinatorRejectedRegisterNumbers ?? od.eventCoordinatorRejectedRegisterNumbers ?? '')
+                    .split(',').map(r => r.trim().toLowerCase()).filter(Boolean);
+                let ecAudit = {};
+                try {
+                    const rawAudit = od.EventCoordinatorMemberRemarks ?? od.eventCoordinatorMemberRemarks;
+                    if (rawAudit) ecAudit = JSON.parse(rawAudit) || {};
+                } catch {}
                 if (ecDate) {
                     const d = new Date(ecDate);
                     html += `<div style="font-size:12px;opacity:0.75;margin-top:4px;">Action Date: ${escapeHtml(isNaN(d.getTime()) ? ecDate : d.toLocaleString())}</div>`;
                 }
                 if (ecRemarks) {
                     html += `<div style="font-size:12px;opacity:0.85;margin-top:4px;">Remarks: ${escapeHtml(ecRemarks)}</div>`;
+                }
+                if (ecRejRegs.length > 0) {
+                    const rejParts = ecRejRegs.map(r => {
+                        const info = ecAudit[r.toUpperCase()] || ecAudit[r] || {};
+                        return `${escapeHtml(r.toUpperCase())}${info.reason ? ' (' + escapeHtml(info.reason) + ')' : ''}`;
+                    });
+                    html += `<div style="font-size:12px;color:#f87171;margin-top:4px;">EC Rejected Member(s): ${rejParts.join(', ')}</div>`;
                 }
                 modalEcVal.innerHTML = html;
                 modalEcRow.style.display = '';

@@ -101,7 +101,14 @@ namespace OnlineOD.Service
                             registerNumbers: job.RegisterNumbers,
                             collegeIndustry: job.CollegeIndustry,
                             startTime: job.StartTime,
-                            endTime: job.EndTime
+                            endTime: job.EndTime,
+                            memberName: job.MemberName,
+                            memberRegisterNumber: job.MemberRegisterNumber,
+                            isDateEdited: job.IsDateEdited,
+                            originalFromDate: job.OriginalFromDate,
+                            originalToDate: job.OriginalToDate,
+                            originalStartTime: job.OriginalStartTime,
+                            originalEndTime: job.OriginalEndTime
                         );
                     }
                     else if (job.Type == "Approval")

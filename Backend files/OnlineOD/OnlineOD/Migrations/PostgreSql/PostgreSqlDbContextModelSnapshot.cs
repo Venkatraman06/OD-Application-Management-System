@@ -291,9 +291,15 @@ namespace OnlineOD.Migrations.PostgreSql
                     b.Property<int?>("EventCoordinatorId")
                         .HasColumnType("integer");
 
+                    b.Property<string>("EventCoordinatorMemberRemarks")
+                        .HasColumnType("text");
+
                     b.Property<string>("EventCoordinatorName")
                         .HasMaxLength(150)
                         .HasColumnType("character varying(150)");
+
+                    b.Property<string>("EventCoordinatorRejectedRegisterNumbers")
+                        .HasColumnType("text");
 
                     b.Property<string>("EventCoordinatorRemarks")
                         .HasMaxLength(500)

@@ -31,6 +31,13 @@ namespace OnlineOD.Service
         public string? EventCoordinatorStatus { get; set; }
         public string? EventCoordinatorActionDate { get; set; }
         public string? EventCoordinatorRemarks { get; set; }
+        public string? MemberName { get; set; }
+        public string? MemberRegisterNumber { get; set; }
+        public string? OriginalFromDate { get; set; }
+        public string? OriginalToDate { get; set; }
+        public string? OriginalStartTime { get; set; }
+        public string? OriginalEndTime { get; set; }
+        public bool IsDateEdited { get; set; } = false;
         public bool StaffOverrideUsed { get; set; } = false;
         public string? StaffOverrideByName { get; set; }
         public string? StaffOverrideReason { get; set; }

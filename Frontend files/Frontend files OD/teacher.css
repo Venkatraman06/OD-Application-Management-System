@@ -5552,3 +5552,290 @@ select option,
         grid-template-columns: 1fr;
     }
 }
+
+/* ── Redesigned Event Coordinator Acknowledgement Status Card (Update 4) ── */
+.ec-status-card {
+    margin-top: 12px;
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: rgba(15, 23, 42, 0.6);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    border-left: 4px solid #6366f1;
+    font-size: 13px;
+    line-height: 1.5;
+}
+.ec-status-card.ec-state-pending {
+    border-left-color: #f59e0b;
+    background: rgba(245, 158, 11, 0.08);
+    border-color: rgba(245, 158, 11, 0.28);
+}
+.ec-status-card.ec-state-approved {
+    border-left-color: #10b981;
+    background: rgba(16, 185, 129, 0.08);
+    border-color: rgba(16, 185, 129, 0.28);
+}
+.ec-status-card.ec-state-rejected {
+    border-left-color: #ef4444;
+    background: rgba(239, 68, 68, 0.08);
+    border-color: rgba(239, 68, 68, 0.28);
+}
+.ec-status-card.ec-state-unassigned {
+    border-left-color: #64748b;
+}
+.ec-status-card-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.ec-status-title-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: #f8fafc;
+}
+.ec-status-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+.ec-dot-pending { background: #f59e0b; box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.22); }
+.ec-dot-approved { background: #10b981; box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22); }
+.ec-dot-rejected { background: #ef4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.22); }
+.ec-dot-unassigned { background: #94a3b8; }
+.ec-status-hint {
+    margin: 6px 0 8px;
+    font-size: 12px;
+    color: #cbd5e1;
+}
+.ec-status-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 8px 14px;
+    font-size: 12px;
+}
+.ec-meta-label {
+    display: block;
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #94a3b8;
+    font-weight: 600;
+}
+.ec-meta-span {
+    grid-column: 1 / -1;
+}
+.ec-member-rej-alert {
+    margin-top: 8px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(239, 68, 68, 0.12);
+    border: 1px solid rgba(239, 68, 68, 0.3);
+    font-size: 12px;
+    color: #fecaca;
+}
+.ec-member-rej-alert ul {
+    margin: 4px 0 0 16px;
+    padding: 0;
+}
+.ec-date-diff-box {
+    margin-top: 8px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(20, 184, 166, 0.1);
+    border: 1px solid rgba(20, 184, 166, 0.3);
+    font-size: 12px;
+}
+.ec-date-diff-title {
+    font-weight: 700;
+    color: #5eead4;
+    margin-bottom: 3px;
+}
+.ec-diff-old {
+    color: #94a3b8;
+    text-decoration: line-through;
+}
+.ec-diff-new {
+    color: #34d399;
+    font-weight: 600;
+}
+.ec-chip-badge {
+    font-size: 10.5px;
+    font-weight: 700;
+    margin-left: 4px;
+}
+
+[data-theme="light"] .ec-status-card {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #1e293b;
+}
+[data-theme="light"] .ec-status-card.ec-state-pending {
+    background: #fffbeb;
+    border-color: #fde68a;
+    border-left-color: #d97706;
+}
+[data-theme="light"] .ec-status-card.ec-state-approved {
+    background: #ecfdf5;
+    border-color: #a7f3d0;
+    border-left-color: #059669;
+}
+[data-theme="light"] .ec-status-card.ec-state-rejected {
+    background: #fef2f2;
+    border-color: #fecaca;
+    border-left-color: #dc2626;
+}
+[data-theme="light"] .ec-status-title-group { color: #0f172a; }
+[data-theme="light"] .ec-status-hint { color: #475569; }
+[data-theme="light"] .ec-meta-label { color: #64748b; }
+[data-theme="light"] .ec-member-rej-alert {
+    background: #fee2e2;
+    border-color: #fca5a5;
+    color: #991b1b;
+}
+[data-theme="light"] .ec-date-diff-box {
+    background: #f0fdfa;
+    border-color: #99f6e4;
+}
+[data-theme="light"] .ec-date-diff-title { color: #0f766e; }
+[data-theme="light"] .ec-diff-old { color: #64748b; }
+[data-theme="light"] .ec-diff-new { color: #047857; }
+
+/* ── Loading & Retry Boxes (Updates 3 & 6) ── */
+.dashboard-loading-box,
+.dashboard-error-box {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 36px 20px;
+    border-radius: 14px;
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    color: #e2e8f0;
+    text-align: center;
+}
+.dashboard-spinner {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: 3px solid rgba(99, 102, 241, 0.25);
+    border-top-color: #6366f1;
+    animation: ecDashSpin 0.8s linear infinite;
+}
+@keyframes ecDashSpin {
+    to { transform: rotate(360deg); }
+}
+.dashboard-error-title {
+    font-size: 1rem;
+    font-weight: 700;
+    color: #f87171;
+}
+[data-theme="light"] .dashboard-loading-box,
+[data-theme="light"] .dashboard-error-box {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #1e293b;
+}
+[data-theme="light"] .dashboard-error-title {
+    color: #dc2626;
+}
+
+/* ── EC Member Reject Modal (Update 2) ── */
+.ec-member-reject-modal {
+    max-width: 520px;
+    width: 94%;
+    padding: 24px;
+    border-radius: 16px;
+}
+.ec-member-modal-sub {
+    margin: 0 0 14px;
+    font-size: 13px;
+    color: #94a3b8;
+}
+.ec-member-info-box {
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: rgba(99, 102, 241, 0.1);
+    border: 1px solid rgba(99, 102, 241, 0.25);
+    font-size: 13px;
+    margin-bottom: 14px;
+}
+.ec-member-info-meta {
+    margin-top: 4px;
+    font-size: 12px;
+    color: #cbd5e1;
+}
+.ec-member-modal-form .input-group {
+    margin-bottom: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+.ec-member-modal-form label {
+    font-size: 12px;
+    font-weight: 600;
+    color: #cbd5e1;
+}
+.ec-member-modal-form textarea,
+.ec-member-modal-form input[type="date"],
+.ec-member-modal-form input[type="time"] {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 9px 11px;
+    border-radius: 8px;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    background: rgba(15, 23, 42, 0.6);
+    color: #f8fafc;
+    font-family: inherit;
+    font-size: 13px;
+}
+.ec-member-date-toggle-wrap {
+    margin: 6px 0 10px;
+}
+.ec-member-checkbox-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.ec-member-dates-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 12px;
+    margin-bottom: 12px;
+}
+.ec-member-modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 14px;
+}
+[data-theme="light"] .ec-member-info-box {
+    background: #eef2ff;
+    border-color: #c7d2fe;
+    color: #1e293b;
+}
+[data-theme="light"] .ec-member-info-meta,
+[data-theme="light"] .ec-member-modal-sub,
+[data-theme="light"] .ec-member-modal-form label {
+    color: #475569;
+}
+[data-theme="light"] .ec-member-modal-form textarea,
+[data-theme="light"] .ec-member-modal-form input[type="date"],
+[data-theme="light"] .ec-member-modal-form input[type="time"] {
+    background: #ffffff;
+    color: #0f172a;
+    border-color: #cbd5e1;
+}
+@media (max-width: 520px) {
+    .ec-member-dates-grid {
+        grid-template-columns: 1fr;
+    }
+}

@@ -406,63 +406,69 @@
             <div class="analytics-view" id="analyticsView" style="display:none">
                 <!-- Event Coordinator Analytics Section (visible in Event Coordinator / Coordination Acknowledgement mode) -->
                 <div id="ecAnalyticsContainer" style="display:none;">
-                    <div class="ec-analytics-header-bar">
-                        <div class="ec-analytics-title-wrap">
-                            <h3 id="ecAnalyticsTitle">Competition Analytics</h3>
-                            <p id="ecAnalyticsSubtitle" class="ec-analytics-sub">Department &amp; Assigned Competition Analytics</p>
+                    <div class="analytics-class-banner" id="ecAnalyticsBanner">
+                        <div>
+                            <strong id="ecAnalyticsTitle">Competition Analytics</strong>
+                            <span id="ecAnalyticsSubtitle" style="margin-left:10px;opacity:0.85;font-size:0.85rem;">Department &amp; Assigned Competition Analytics</span>
                         </div>
-                        <div class="ec-analytics-filters">
-                            <div class="filter-group">
-                                <label for="ecFilterAcademicYear">Academic Year</label>
-                                <select id="ecFilterAcademicYear" class="analytics-filter-select">
-                                    <option value="">All Academic Years</option>
-                                </select>
-                            </div>
-                            <div class="filter-group">
-                                <label for="ecFilterStudentYear">Student Year</label>
-                                <select id="ecFilterStudentYear" class="analytics-filter-select">
-                                    <option value="">All Years</option>
-                                    <option value="1">1st Year</option>
-                                    <option value="2">2nd Year</option>
-                                    <option value="3">3rd Year</option>
-                                    <option value="4">4th Year</option>
-                                </select>
-                            </div>
-                            <div class="filter-group">
-                                <label for="ecFilterSemester">Semester</label>
-                                <select id="ecFilterSemester" class="analytics-filter-select">
-                                    <option value="">All Semesters</option>
-                                </select>
-                            </div>
-                            <div class="filter-group">
-                                <label for="ecFilterSection">Section</label>
-                                <select id="ecFilterSection" class="analytics-filter-select">
-                                    <option value="">All Sections</option>
-                                </select>
-                            </div>
-                            <div class="filter-group">
-                                <label for="ecFilterEvent">Event / Competition</label>
-                                <select id="ecFilterEvent" class="analytics-filter-select">
-                                    <option value="">All Events</option>
-                                </select>
-                            </div>
-                            <button type="button" class="btn-secondary analytics-filter-reset" id="ecFilterReset">Reset</button>
+                        <span class="analytics-summary-pill" id="ecAnalyticsTotalsBadge">0 Total · 0 No Action · 0 Pending Ack · 0 Approved Ack · 0 Rejected Ack</span>
+                    </div>
+
+                    <div class="analytics-filters-bar" id="ecAnalyticsFiltersBar">
+                        <div class="filter-group">
+                            <label for="ecFilterStudentYear">Year</label>
+                            <select id="ecFilterStudentYear" class="analytics-filter-select">
+                                <option value="">All</option>
+                                <option value="1">1</option>
+                                <option value="2">2</option>
+                                <option value="3">3</option>
+                            </select>
                         </div>
+                        <div class="filter-group">
+                            <label for="ecFilterCategory">Category</label>
+                            <select id="ecFilterCategory" class="analytics-filter-select">
+                                <option value="">All</option>
+                                <option value="UG">UG</option>
+                                <option value="PG">PG</option>
+                            </select>
+                        </div>
+                        <div class="filter-group">
+                            <label for="ecFilterSection">Section</label>
+                            <select id="ecFilterSection" class="analytics-filter-select">
+                                <option value="">All</option>
+                            </select>
+                        </div>
+                        <div class="filter-group">
+                            <label for="ecFilterSemester">Semester</label>
+                            <select id="ecFilterSemester" class="analytics-filter-select">
+                                <option value="">All</option>
+                            </select>
+                        </div>
+                        <button type="button" class="btn-secondary analytics-filter-reset" id="ecFilterReset">Reset</button>
                     </div>
 
                     <div class="ec-kpi-grid" id="ecKpiGrid">
-                        <div class="ec-kpi-card"><span class="ec-kpi-label">Total Competition ODs</span><strong class="ec-kpi-value" id="ecKpiTotal">0</strong></div>
-                        <div class="ec-kpi-card kpi-approved"><span class="ec-kpi-label">Approved</span><strong class="ec-kpi-value" id="ecKpiApproved">0</strong></div>
-                        <div class="ec-kpi-card kpi-rejected"><span class="ec-kpi-label">Rejected</span><strong class="ec-kpi-value" id="ecKpiRejected">0</strong></div>
-                        <div class="ec-kpi-card kpi-pending"><span class="ec-kpi-label">Pending</span><strong class="ec-kpi-value" id="ecKpiPending">0</strong></div>
-                        <div class="ec-kpi-card"><span class="ec-kpi-label">EC Ack Approved / Rejected / Pending</span><strong class="ec-kpi-value ec-kpi-subvals" id="ecKpiAckSplit">0 / 0 / 0</strong></div>
-                        <div class="ec-kpi-card"><span class="ec-kpi-label">Certificates (Uploaded / Verified)</span><strong class="ec-kpi-value ec-kpi-subvals" id="ecKpiCerts">0 / 0</strong></div>
+                        <div class="ec-kpi-card"><span class="ec-kpi-label">Total Assigned Competition ODs</span><strong class="ec-kpi-value" id="ecKpiTotal">0</strong></div>
+                        <div class="ec-kpi-card"><span class="ec-kpi-label">No Action</span><strong class="ec-kpi-value" id="ecKpiNoAction">0</strong></div>
+                        <div class="ec-kpi-card kpi-pending"><span class="ec-kpi-label">Pending Acknowledgement</span><strong class="ec-kpi-value" id="ecKpiEcPending">0</strong></div>
+                        <div class="ec-kpi-card kpi-approved"><span class="ec-kpi-label">Approved Acknowledgement</span><strong class="ec-kpi-value" id="ecKpiEcApproved">0</strong></div>
+                        <div class="ec-kpi-card kpi-rejected"><span class="ec-kpi-label">Rejected Acknowledgement</span><strong class="ec-kpi-value" id="ecKpiEcRejected">0</strong></div>
                     </div>
 
-                    <div class="analytics-four-grid ec-charts-grid">
+                    <!-- Class-Analytics-matching 4-Box Grid for Event Coordinator -->
+                    <div class="analytics-four-grid">
                         <div class="chart-card analytics-box">
                             <div class="chart-card-header">
-                                <h3>Acknowledgement &amp; Final Status</h3>
+                                <h3>Competition OD Trend</h3>
+                                <span class="chart-badge" id="ecChartTrendBadge">0 total</span>
+                            </div>
+                            <div class="chart-canvas-wrap">
+                                <canvas id="ecEventsChart"></canvas>
+                            </div>
+                        </div>
+                        <div class="chart-card analytics-box">
+                            <div class="chart-card-header">
+                                <h3>Acknowledgement Distribution</h3>
                                 <span class="chart-badge" id="ecChartAckBadge">0 ODs</span>
                             </div>
                             <div class="chart-canvas-wrap">
@@ -471,41 +477,34 @@
                         </div>
                         <div class="chart-card analytics-box">
                             <div class="chart-card-header">
-                                <h3>Event-wise Participation</h3>
-                                <span class="chart-badge" id="ecChartEventsBadge">0 Events</span>
-                            </div>
-                            <div class="chart-canvas-wrap">
-                                <canvas id="ecEventsChart"></canvas>
-                            </div>
-                        </div>
-                        <div class="chart-card analytics-box">
-                            <div class="chart-card-header">
-                                <h3>Year &amp; Section Breakdown</h3>
-                                <span class="chart-badge" id="ecChartBreakdownBadge">Scoped</span>
+                                <h3>Individual vs Group Competition OD</h3>
+                                <span class="chart-badge" id="ecChartBreakdownBadge">0 ODs</span>
                             </div>
                             <div class="chart-canvas-wrap">
                                 <canvas id="ecYearSectionChart"></canvas>
                             </div>
                         </div>
-                        <div class="chart-card analytics-box">
+                        <div class="chart-card analytics-box" id="ecStudentSearchBox">
                             <div class="chart-card-header">
-                                <h3>Event-wise Summary</h3>
-                                <span class="chart-badge" id="ecEventTableBadge">0</span>
+                                <h3>Student Competition Analytics</h3>
                             </div>
-                            <div class="ec-mini-table-wrap">
-                                <table class="analytics-table ec-mini-table">
-                                    <thead>
-                                        <tr><th>Event</th><th>Participants</th></tr>
-                                    </thead>
-                                    <tbody id="ecEventWiseBody">
-                                        <tr><td colspan="2" class="table-empty">No events found.</td></tr>
-                                    </tbody>
-                                </table>
+                            <div class="student-search-form">
+                                <label for="ecAnalyticsRegInput">Register Number</label>
+                                <div class="student-search-row">
+                                    <input type="text" id="ecAnalyticsRegInput" class="report-search-input" placeholder="e.g. 23CS001" autocomplete="off" maxlength="30">
+                                    <button type="button" class="btn-primary student-search-btn" id="ecAnalyticsSearchBtn">View Student</button>
+                                </div>
+                                <div id="ecStudentAnalyticsResult" class="student-analytics-result">
+                                    <div class="student-analytics-empty">
+                                        <span>&#128269;</span>
+                                        <p>Search a student by Register Number<br>for competition OD analytics.</p>
+                                    </div>
+                                </div>
                             </div>
                         </div>
                     </div>
 
-                    <div class="analytics-table-card" style="margin-bottom:20px;">
+                    <div class="analytics-table-card" style="margin-top:20px;margin-bottom:20px;">
                         <div class="chart-card-header">
                             <h3>Competition Student Participation &amp; Certificate Status</h3>
                             <span class="chart-badge" id="ecParticipantsBadge">0 records</span>
@@ -993,6 +992,52 @@
                 <div class="edit-cal-actions">
                     <button type="button" id="cancelAddCalendarBtn" class="btn-secondary edit-cal-btn-cancel">Cancel</button>
                     <button type="submit" class="btn-primary edit-cal-btn-save">Save Calendar</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Event Coordinator Individual Group Member Rejection + Date/Time Edit Modal -->
+    <div class="modal-overlay" id="ecRejectMemberOverlay" style="display:none; z-index:10010;">
+        <div class="modal ec-member-reject-modal" id="ecRejectMemberModal">
+            <button type="button" id="ecRejectMemberCloseBtn" class="modal-close" aria-label="Close modal">&times;</button>
+            <h3 style="margin:0 0 6px;">Reject Group Member</h3>
+            <p id="ecRejectMemberSubtitle" class="ec-member-modal-sub">Reject individual group member from this competition OD</p>
+            <form id="ecRejectMemberForm" class="ec-member-modal-form" novalidate>
+                <input type="hidden" id="ecRejectOdId">
+                <input type="hidden" id="ecRejectRegNo">
+                <div class="ec-member-info-box" id="ecRejectMemberInfoBox"></div>
+                <div class="input-group">
+                    <label for="ecRejectMemberReason">Rejection Reason <span class="required">*</span></label>
+                    <textarea id="ecRejectMemberReason" rows="3" placeholder="Enter the reason for rejecting this group member..." required></textarea>
+                </div>
+                <div class="ec-member-date-toggle-wrap">
+                    <label class="ec-member-checkbox-label">
+                        <input type="checkbox" id="ecRejectUpdateDatesCheck">
+                        <span>Update OD Date &amp; Time for this OD application</span>
+                    </label>
+                </div>
+                <div id="ecRejectDatesSection" class="ec-member-dates-grid" style="display:none;">
+                    <div class="input-group">
+                        <label for="ecRejectFromDate">From Date</label>
+                        <input type="date" id="ecRejectFromDate">
+                    </div>
+                    <div class="input-group">
+                        <label for="ecRejectToDate">To Date</label>
+                        <input type="date" id="ecRejectToDate">
+                    </div>
+                    <div class="input-group">
+                        <label for="ecRejectStartTime">Start Time</label>
+                        <input type="time" id="ecRejectStartTime">
+                    </div>
+                    <div class="input-group">
+                        <label for="ecRejectEndTime">End Time</label>
+                        <input type="time" id="ecRejectEndTime">
+                    </div>
+                </div>
+                <div class="ec-member-modal-actions">
+                    <button type="button" id="ecRejectMemberCancelBtn" class="btn-secondary">Cancel</button>
+                    <button type="submit" id="ecRejectMemberSubmitBtn" class="btn-reject">Reject Member</button>
                 </div>
             </form>
         </div>

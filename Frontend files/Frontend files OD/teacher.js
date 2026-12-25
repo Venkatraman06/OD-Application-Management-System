@@ -116,10 +116,48 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     }
 
+    let loadOdsController = null;
+    let loadOdsSeq = 0;
+    let analyticsController = null;
+    let analyticsSeq = 0;
+
+    function showRequestsLoading(msg = 'Loading requests...') {
+        const container = document.getElementById('requestsContainer');
+        const empty = document.getElementById('emptyState');
+        if (empty) empty.style.display = 'none';
+        if (container) {
+            container.innerHTML = `<div class="dashboard-loading-box"><div class="dashboard-spinner"></div><span>${escHtml(msg)}</span></div>`;
+        }
+    }
+
+    function showRequestsError(errMsg) {
+        const container = document.getElementById('requestsContainer');
+        const empty = document.getElementById('emptyState');
+        if (empty) empty.style.display = 'none';
+        if (container) {
+            container.innerHTML = `
+                <div class="dashboard-error-box">
+                    <div class="dashboard-error-title">Unable to reach server</div>
+                    <p>${escHtml(errMsg || 'Connection interrupted while loading dashboard data. Please try again.')}</p>
+                    <button type="button" class="btn-primary" onclick="retryLoadODs()">Retry</button>
+                </div>`;
+        }
+    }
+
+    window.retryLoadODs = () => {
+        loadODs();
+    };
+
     async function switchDashboardMode(mode) {
         if (mode === activeDashboardMode) return;
         if (mode === 'event' && !hasEventCoordinatorRole()) return;
         if (mode === 'class' && !hasClassCoordinatorRole()) return;
+
+        // Abort in-flight GET requests so stale dashboard data can never overwrite the new mode
+        if (loadOdsController) loadOdsController.abort();
+        if (analyticsController) analyticsController.abort();
+        loadOdsSeq++;
+        analyticsSeq++;
 
         activeDashboardMode = mode;
         if (mode === 'event' && currentFilter === 'students') {
@@ -128,16 +166,30 @@ document.addEventListener('DOMContentLoaded', async () => {
         document.querySelectorAll('.nav-item[data-filter]').forEach(b => {
             b.classList.toggle('active', b.dataset.filter === currentFilter);
         });
-        configureRoleUI();
-        calendarODs = null;
-        certsLoaded = false;
+
+        allODs = [];
+        odsById = {};
         allCerts = [];
-        await loadODs();
-        if (currentFilter === 'analytics') {
-            loadAnalytics();
-        } else if (currentFilter === 'calendar') {
-            loadCalendarData();
+        certsLoaded = false;
+        calendarODs = null;
+        updateCounts([]);
+        setEl('certificatesCount', 0);
+
+        configureRoleUI();
+        if (currentFilter !== 'analytics' && currentFilter !== 'calendar' && currentFilter !== 'students') {
+            showRequestsLoading(mode === 'event' ? 'Loading Coordination Acknowledgement ODs...' : 'Loading Class Coordinator ODs...');
         }
+
+        const tasks = [loadODs()];
+        if (mode === 'class' && Object.keys(studentLookup).length === 0) {
+            tasks.push(loadStudentLookup());
+        }
+        if (currentFilter === 'analytics') {
+            tasks.push(loadAnalytics());
+        } else if (currentFilter === 'calendar') {
+            tasks.push(loadCalendarData());
+        }
+        await Promise.all(tasks);
     }
 
     document.getElementById('roleTabClass')?.addEventListener('click', () => switchDashboardMode('class'));
@@ -390,20 +442,49 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Restricted to this staff member's own Department + Section, so a
     // Section-B student's request is only ever visible to Section-B staff.
     async function loadODs() {
+        if (loadOdsController) loadOdsController.abort();
+        loadOdsController = new AbortController();
+        const mySeq = ++loadOdsSeq;
+        const requestedMode = activeDashboardMode;
+
+        if (currentFilter !== 'analytics' && currentFilter !== 'calendar' && currentFilter !== 'students') {
+            if (!allODs || allODs.length === 0) {
+                showRequestsLoading(requestedMode === 'event' ? 'Loading Coordination Acknowledgement ODs...' : 'Loading OD requests...');
+            }
+        }
+
         try {
             const url = isEventCoordinatorRole()
                 ? `${API_BASE}/api/Faculty/EventCoordinatorODs?_=${Date.now()}`
                 : `${API_BASE}/api/Faculty/PendingODs/${encodeURIComponent(dept)}` +
                   `${section ? `?section=${encodeURIComponent(section)}&` : '?'}_=${Date.now()}`;
-            const res = await authFetch(url, { cache: 'no-store' });
-            if (!res.ok) { console.error('Load ODs failed:', res.status); return; }
-            allODs = await res.json();
+            const res = await authFetch(url, { cache: 'no-store', signal: loadOdsController.signal, timeoutMs: 15000, retries: 2 });
+            if (mySeq !== loadOdsSeq || requestedMode !== activeDashboardMode) return;
+            if (!res.ok) {
+                console.error('Load ODs failed:', res.status);
+                showRequestsError(`Server returned status ${res.status}. Please retry.`);
+                showToast('error', `Failed to load ODs (status ${res.status})`);
+                return;
+            }
+            const data = await res.json();
+            if (mySeq !== loadOdsSeq || requestedMode !== activeDashboardMode) return;
+            allODs = Array.isArray(data) ? data : [];
+            odsById = {};
             mergeGroupMembersIntoLookup(allODs);
             deriveCertificatesFromODs();
             updateCounts(allODs);
             if (currentFilter !== 'certificates' && currentFilter !== 'analytics') applyFilter(currentFilter);
             else if (currentFilter === 'certificates') renderCertificates(searchFilterCerts(allCerts));
-        } catch (err) { console.error(err); showToast('error', 'Failed to load ODs'); }
+        } catch (err) {
+            if (err && err.name === 'AbortError') return;
+            if (mySeq !== loadOdsSeq || requestedMode !== activeDashboardMode) return;
+            console.error(err);
+            const msg = err?.isTimeout
+                ? 'Server took too long to respond. Please retry.'
+                : 'Connection to server was interrupted. Please check your connection and retry.';
+            showRequestsError(msg);
+            showToast('error', msg);
+        }
     }
 
     function deriveCertificatesFromODs() {
@@ -440,20 +521,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     let ecAckStatusChartInst = null;
     let ecEventsChartInst = null;
     let ecYearSectionChartInst = null;
+    let ecStudentChartInst = null;
     let ecFilterEventsBound = false;
 
     function initEcAnalyticsFilters() {
         if (ecFilterEventsBound) return;
         ecFilterEventsBound = true;
 
-        ['ecFilterAcademicYear', 'ecFilterStudentYear', 'ecFilterSemester', 'ecFilterSection', 'ecFilterEvent'].forEach(id => {
+        ['ecFilterStudentYear', 'ecFilterCategory', 'ecFilterSection', 'ecFilterSemester'].forEach(id => {
             document.getElementById(id)?.addEventListener('change', () => {
                 if (isEventCoordinatorRole()) loadAnalytics();
             });
         });
 
         document.getElementById('ecFilterReset')?.addEventListener('click', () => {
-            ['ecFilterAcademicYear', 'ecFilterStudentYear', 'ecFilterSemester', 'ecFilterSection', 'ecFilterEvent'].forEach(id => {
+            ['ecFilterStudentYear', 'ecFilterCategory', 'ecFilterSection', 'ecFilterSemester'].forEach(id => {
                 const el = document.getElementById(id);
                 if (el) el.value = '';
             });
@@ -479,42 +561,20 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     function populateEcFilterDropdowns(serverData = null) {
-        const acSel = document.getElementById('ecFilterAcademicYear');
         const yrSel = document.getElementById('ecFilterStudentYear');
+        const catSel = document.getElementById('ecFilterCategory');
         const semSel = document.getElementById('ecFilterSemester');
         const secSel = document.getElementById('ecFilterSection');
-        const evSel = document.getElementById('ecFilterEvent');
 
         if (serverData) {
-            if (Array.isArray(serverData.availableAcademicYears) && serverData.availableAcademicYears.length) {
-                setSelectOptionsKeepingValue(acSel, 'All Academic Years', serverData.availableAcademicYears);
-            }
-            if (Array.isArray(serverData.availableStudyYears) && serverData.availableStudyYears.length) {
-                setSelectOptionsKeepingValue(yrSel, 'All Years', serverData.availableStudyYears, y => {
-                    const n = parseInt(y, 10) || 0;
-                    return n ? `${n}${getOrdinal(n)} Year` : `Year ${y}`;
-                });
-            }
-            setSelectOptionsKeepingValue(semSel, 'All Semesters', serverData.availableSemesters || [], s => `Semester ${s}`);
-            setSelectOptionsKeepingValue(secSel, 'All Sections', serverData.availableSections || [], s => `Section ${s}`);
-            setSelectOptionsKeepingValue(evSel, 'All Events', serverData.availableEvents || []);
+            setSelectOptionsKeepingValue(yrSel, 'All', [1, 2, 3]);
+            const cats = Array.isArray(serverData.availableCategories) && serverData.availableCategories.length
+                ? serverData.availableCategories
+                : ['UG', 'PG'];
+            setSelectOptionsKeepingValue(catSel, 'All', cats);
+            setSelectOptionsKeepingValue(secSel, 'All', serverData.availableSections || [], s => `Section ${s}`);
+            setSelectOptionsKeepingValue(semSel, 'All', serverData.availableSemesters || [], s => `Semester ${s}`);
             return;
-        }
-
-        if (acSel && acSel.options.length <= 1) {
-            const years = new Set();
-            const curYr = new Date().getFullYear();
-            years.add(`${curYr - 1}-${curYr}`);
-            years.add(`${curYr}-${curYr + 1}`);
-            (allODs || []).forEach(o => {
-                const dt = new Date(o.fromDate || o.appliedDate || '');
-                if (!isNaN(dt.getTime())) {
-                    const y = dt.getFullYear();
-                    const ac = dt.getMonth() >= 5 ? `${y}-${y + 1}` : `${y - 1}-${y}`;
-                    years.add(ac);
-                }
-            });
-            setSelectOptionsKeepingValue(acSel, 'All Academic Years', [...years].sort().reverse());
         }
 
         if (secSel && secSel.options.length <= 1) {
@@ -523,16 +583,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const s = (o.section || o.Section || '').trim().toUpperCase();
                 if (s) secs.add(s);
             });
-            setSelectOptionsKeepingValue(secSel, 'All Sections', [...secs].sort(), s => `Section ${s}`);
-        }
-
-        if (evSel && evSel.options.length <= 1) {
-            const events = new Set();
-            (allODs || []).forEach(o => {
-                const ev = (o.event || o.Event || '').trim();
-                if (ev) events.add(ev);
-            });
-            setSelectOptionsKeepingValue(evSel, 'All Events', [...events].sort());
+            setSelectOptionsKeepingValue(secSel, 'All', [...secs].sort(), s => `Section ${s}`);
         }
     }
 
@@ -546,26 +597,35 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (titleEl) titleEl.textContent = `Competition Analytics${staffCompetitionTypeName ? ' — ' + staffCompetitionTypeName : ''}`;
         if (subEl) subEl.textContent = `Department: ${dept || '-'} · Competition Type: ${staffCompetitionTypeName || 'Assigned Competition'}`;
 
+        if (analyticsController) analyticsController.abort();
+        analyticsController = new AbortController();
+        const mySeq = ++analyticsSeq;
+
         const params = new URLSearchParams();
-        const acYr = document.getElementById('ecFilterAcademicYear')?.value || '';
         const stYr = document.getElementById('ecFilterStudentYear')?.value || '';
-        const semV = document.getElementById('ecFilterSemester')?.value || '';
+        const catV = document.getElementById('ecFilterCategory')?.value || '';
         const secV = document.getElementById('ecFilterSection')?.value || '';
-        const evV = document.getElementById('ecFilterEvent')?.value || '';
-        if (acYr) params.append('academicYear', acYr);
+        const semV = document.getElementById('ecFilterSemester')?.value || '';
         if (stYr) params.append('studentYear', stYr);
-        if (semV) params.append('semester', semV);
+        if (catV) params.append('category', catV);
         if (secV) params.append('section', secV);
-        if (evV) params.append('eventName', evV);
+        if (semV) params.append('semester', semV);
         params.append('_', Date.now().toString());
 
-        const res = await authFetch(`${API_BASE}/api/OdApply/EventCoordinatorAnalytics?${params.toString()}`, { cache: 'no-store' });
+        const res = await authFetch(`${API_BASE}/api/OdApply/EventCoordinatorAnalytics?${params.toString()}`, {
+            cache: 'no-store',
+            signal: analyticsController.signal,
+            timeoutMs: 15000,
+            retries: 2
+        });
+        if (mySeq !== analyticsSeq || !isEventCoordinatorRole()) return;
         if (!res.ok) {
             const err = await res.json().catch(() => ({}));
             showToast('error', err.message || 'Failed to load Event Coordinator analytics.');
             return;
         }
         const data = await res.json();
+        if (mySeq !== analyticsSeq || !isEventCoordinatorRole()) return;
         populateEcFilterDropdowns(data);
         renderEcAnalytics(data);
     }
@@ -573,51 +633,103 @@ document.addEventListener('DOMContentLoaded', async () => {
     function renderEcAnalytics(data) {
         const tc = chartTextColor();
         const gc = chartGridColor();
+        const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
 
-        setEl('ecKpiTotal', data.totalCompetitionOds ?? 0);
-        setEl('ecKpiApproved', data.approvedOds ?? 0);
-        setEl('ecKpiRejected', data.rejectedOds ?? 0);
-        setEl('ecKpiPending', data.pendingOds ?? 0);
-        setEl('ecKpiAckSplit', `${data.ecApprovedCount ?? 0} / ${data.ecRejectedCount ?? 0} / ${data.ecPendingCount ?? 0}`);
-        setEl('ecKpiCerts', `${data.certificatesUploadedCount ?? 0} / ${data.certificatesVerifiedCount ?? 0}`);
+        const totalComp = data.totalCompetitionOds ?? 0;
+        const noAct = data.noActionOds ?? 0;
+        const ecPending = data.ecPendingCount ?? 0;
+        const ecApproved = data.ecApprovedCount ?? 0;
+        const ecRejected = data.ecRejectedCount ?? 0;
 
-        setEl('ecChartAckBadge', `${data.totalCompetitionOds ?? 0} ODs`);
+        setEl('ecAnalyticsTotalsBadge', `${totalComp} Total · ${noAct} No Action · ${ecPending} Pending Ack · ${ecApproved} Approved Ack · ${ecRejected} Rejected Ack`);
+        setEl('ecKpiTotal', totalComp);
+        setEl('ecKpiNoAction', noAct);
+        setEl('ecKpiEcPending', ecPending);
+        setEl('ecKpiEcApproved', ecApproved);
+        setEl('ecKpiEcRejected', ecRejected);
+
+        // Box 1: Competition OD Trend (monthly line chart)
+        const monthlyTrend = Array.isArray(data?.monthlyTrend) ? data.monthlyTrend : [];
+        const trendLabels = monthlyTrend.map(item => {
+            const parts = String(item.monthKey || '').split('-');
+            if (parts.length === 2) {
+                return new Date(+parts[0], +parts[1] - 1, 1).toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
+            }
+            return item.monthKey || '';
+        });
+        const trendData = monthlyTrend.map(item => item.count ?? 0);
+        setEl('ecChartTrendBadge', `${totalComp} total`);
+        const evCtx = document.getElementById('ecEventsChart');
+        if (evCtx && window.Chart) {
+            if (ecEventsChartInst) ecEventsChartInst.destroy();
+            ecEventsChartInst = new Chart(evCtx, {
+                type: 'line',
+                data: {
+                    labels: trendLabels.length ? trendLabels : ['No Data'],
+                    datasets: [{
+                        label: 'Competition ODs',
+                        data: trendData.length ? trendData : [0],
+                        borderColor: '#6366f1',
+                        backgroundColor: 'rgba(99, 102, 241, 0.18)',
+                        borderWidth: 2.5,
+                        pointBackgroundColor: '#818cf8',
+                        pointRadius: 4,
+                        tension: 0.35,
+                        fill: true
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        x: { ticks: { color: tc, font: { size: 11 } }, grid: { color: gc } },
+                        y: { beginAtZero: true, ticks: { color: tc, stepSize: 1, precision: 0 }, grid: { color: gc } }
+                    }
+                }
+            });
+        }
+
+        // Box 2: Acknowledgement Distribution (Doughnut)
+        setEl('ecChartAckBadge', `${ecPending} pending`);
         const ackCtx = document.getElementById('ecAckStatusChart');
         if (ackCtx && window.Chart) {
             if (ecAckStatusChartInst) ecAckStatusChartInst.destroy();
             ecAckStatusChartInst = new Chart(ackCtx, {
                 type: 'doughnut',
                 data: {
-                    labels: ['EC Approved', 'EC Rejected', 'EC Pending', 'Staff Override'],
+                    labels: ['Pending Ack', 'Approved Ack', 'Rejected Ack', 'No Action'],
                     datasets: [{
-                        data: [data.ecApprovedCount ?? 0, data.ecRejectedCount ?? 0, data.ecPendingCount ?? 0, data.staffOverrideCount ?? 0],
-                        backgroundColor: ['#10b981', '#f43f5e', '#f59e0b', '#6366f1'],
-                        borderWidth: 0
+                        data: [ecPending, ecApproved, ecRejected, noAct],
+                        backgroundColor: ['#f59e0b', '#10b981', '#f43f5e', '#64748b'],
+                        borderColor: isDark ? 'rgba(15,23,42,0.95)' : '#ffffff',
+                        borderWidth: 2.5
                     }]
                 },
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
                     cutout: '62%',
-                    plugins: { legend: { position: 'bottom', labels: { color: tc, font: { size: 10 } } } }
+                    plugins: { legend: { position: 'bottom', labels: { color: tc, font: { size: 10 }, padding: 10 } } }
                 }
             });
         }
 
-        const eventsList = Array.isArray(data.eventCounts) ? data.eventCounts : [];
-        setEl('ecChartEventsBadge', `${eventsList.length} Events`);
-        setEl('ecEventTableBadge', `${eventsList.length}`);
-        const evCtx = document.getElementById('ecEventsChart');
-        if (evCtx && window.Chart) {
-            if (ecEventsChartInst) ecEventsChartInst.destroy();
-            ecEventsChartInst = new Chart(evCtx, {
+        // Box 3: Individual vs Group Competition OD (Bar chart)
+        const soloCount = data?.soloOdCount ?? 0;
+        const groupCount = data?.groupOdCount ?? 0;
+        setEl('ecChartBreakdownBadge', `${soloCount + groupCount} total`);
+        const ysCtx = document.getElementById('ecYearSectionChart');
+        if (ysCtx && window.Chart) {
+            if (ecYearSectionChartInst) ecYearSectionChartInst.destroy();
+            ecYearSectionChartInst = new Chart(ysCtx, {
                 type: 'bar',
                 data: {
-                    labels: eventsList.length ? eventsList.slice(0, 8).map(e => e.event) : ['No Events'],
+                    labels: ['Solo OD', 'Group OD'],
                     datasets: [{
-                        label: 'Participants',
-                        data: eventsList.length ? eventsList.slice(0, 8).map(e => e.count) : [0],
-                        backgroundColor: '#6366f1',
+                        label: 'Competition ODs',
+                        data: [soloCount, groupCount],
+                        backgroundColor: ['rgba(99,102,241,0.8)', 'rgba(16,185,129,0.8)'],
                         borderRadius: 6
                     }]
                 },
@@ -626,51 +738,11 @@ document.addEventListener('DOMContentLoaded', async () => {
                     maintainAspectRatio: false,
                     plugins: { legend: { display: false } },
                     scales: {
-                        x: { ticks: { color: tc, font: { size: 10 } }, grid: { color: gc } },
+                        x: { ticks: { color: tc, font: { size: 12 } }, grid: { display: false } },
                         y: { beginAtZero: true, ticks: { color: tc, stepSize: 1, precision: 0 }, grid: { color: gc } }
                     }
                 }
             });
-        }
-
-        const secBreak = Array.isArray(data.sectionBreakdown) ? data.sectionBreakdown : [];
-        const yrBreak = Array.isArray(data.yearBreakdown) ? data.yearBreakdown : [];
-        const ysLabels = secBreak.length
-            ? secBreak.map(s => `Sec ${s.section}`)
-            : yrBreak.map(y => `Year ${y.year}`);
-        const ysTotal = secBreak.length ? secBreak.map(s => s.odCount) : yrBreak.map(y => y.odCount);
-        const ysAppr = secBreak.length ? secBreak.map(s => s.approvedCount) : yrBreak.map(y => y.approvedCount);
-
-        setEl('ecChartBreakdownBadge', `${ysLabels.length} group(s)`);
-        const ysCtx = document.getElementById('ecYearSectionChart');
-        if (ysCtx && window.Chart) {
-            if (ecYearSectionChartInst) ecYearSectionChartInst.destroy();
-            ecYearSectionChartInst = new Chart(ysCtx, {
-                type: 'bar',
-                data: {
-                    labels: ysLabels.length ? ysLabels : ['No Data'],
-                    datasets: [
-                        { label: 'Total ODs', data: ysTotal.length ? ysTotal : [0], backgroundColor: 'rgba(99,102,241,0.7)', borderRadius: 5 },
-                        { label: 'HOD Approved', data: ysAppr.length ? ysAppr : [0], backgroundColor: '#10b981', borderRadius: 5 }
-                    ]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    plugins: { legend: { position: 'bottom', labels: { color: tc, font: { size: 10 } } } },
-                    scales: {
-                        x: { ticks: { color: tc, font: { size: 10 } }, grid: { color: gc } },
-                        y: { beginAtZero: true, ticks: { color: tc, stepSize: 1, precision: 0 }, grid: { color: gc } }
-                    }
-                }
-            });
-        }
-
-        const evBody = document.getElementById('ecEventWiseBody');
-        if (evBody) {
-            evBody.innerHTML = eventsList.length
-                ? eventsList.map(ev => `<tr><td>${escHtml(ev.event)}</td><td><strong>${ev.count}</strong></td></tr>`).join('')
-                : '<tr><td colspan="2" class="table-empty">No event records found.</td></tr>';
         }
 
         const participants = Array.isArray(data.students) ? data.students : [];
@@ -1017,6 +1089,79 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         analyticsRegInput.addEventListener('keydown', e => {
             if (e.key === 'Enter') analyticsSearchBtn.click();
+        });
+    }
+
+    const ecAnalyticsSearchBtn = document.getElementById('ecAnalyticsSearchBtn');
+    const ecAnalyticsRegInput  = document.getElementById('ecAnalyticsRegInput');
+
+    if (ecAnalyticsSearchBtn && ecAnalyticsRegInput) {
+        ecAnalyticsSearchBtn.addEventListener('click', () => {
+            const rawReg = (ecAnalyticsRegInput.value || '').trim();
+            const resultEl = document.getElementById('ecStudentAnalyticsResult');
+            if (!resultEl) return;
+            if (!rawReg) {
+                resultEl.innerHTML = `<div class="student-analytics-empty"><span>⚠️</span><p>Please enter a register number.</p></div>`;
+                return;
+            }
+            const regLower = rawReg.toLowerCase();
+            const matched = (allODs || []).filter(o => {
+                const mainReg = (o.registerNumber || o.RegisterNumber || '').trim().toLowerCase();
+                if (mainReg === regLower) return true;
+                const regs = (o.registerNumbers || o.RegisterNumbers || '').split(',').map(r => r.trim().toLowerCase()).filter(Boolean);
+                return regs.includes(regLower);
+            });
+            if (!matched.length) {
+                resultEl.innerHTML = `<div class="student-analytics-empty"><span>⚠️</span><p>No assigned competition OD records found for ${escHtml(rawReg.toUpperCase())}.</p></div>`;
+                return;
+            }
+            const sc = { Pending: 0, Approved: 0, Rejected: 0, 'No Action': 0 };
+            matched.forEach(o => {
+                if (isNoActionOd(o)) sc['No Action']++;
+                else if ((o.eventCoordinatorStatus || 'Pending') === 'Approved') sc.Approved++;
+                else if ((o.eventCoordinatorStatus || 'Pending') === 'Rejected') sc.Rejected++;
+                else sc.Pending++;
+            });
+            const labels = Object.keys(sc).filter(k => sc[k] > 0);
+            const colors = { Pending: '#f59e0b', Approved: '#10b981', Rejected: '#f43f5e', 'No Action': '#64748b' };
+            const firstMatch = matched[0];
+            const stuKnown = lookupStudent(rawReg);
+            const dispName = stuKnown?.name || (firstMatch.registerNumber?.toLowerCase() === regLower ? firstMatch.studentName : rawReg.toUpperCase());
+            resultEl.innerHTML = `
+                <div class="student-info-header">
+                    <strong>${escHtml(dispName || rawReg)}</strong>
+                    <span>${escHtml(rawReg.toUpperCase())}</span>
+                    <span>${matched.length} OD(s)</span>
+                </div>
+                <div class="student-chart-wrap"><canvas id="ecStudentIndividualChart"></canvas></div>
+            `;
+            if (ecStudentChartInst) { ecStudentChartInst.destroy(); ecStudentChartInst = null; }
+            const ctx = document.getElementById('ecStudentIndividualChart');
+            if (ctx && window.Chart) {
+                const tc = chartTextColor();
+                const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
+                ecStudentChartInst = new Chart(ctx, {
+                    type: 'doughnut',
+                    data: {
+                        labels: labels.length ? labels : ['No Data'],
+                        datasets: [{
+                            data: labels.length ? labels.map(k => sc[k]) : [1],
+                            backgroundColor: labels.length ? labels.map(k => colors[k]) : ['#334155'],
+                            borderColor: isDark ? 'rgba(15,23,42,0.95)' : '#ffffff',
+                            borderWidth: 2.5
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        cutout: '65%',
+                        plugins: { legend: { position: 'bottom', labels: { color: tc, font: { size: 10 }, padding: 10 } } }
+                    }
+                });
+            }
+        });
+        ecAnalyticsRegInput.addEventListener('keydown', e => {
+            if (e.key === 'Enter') ecAnalyticsSearchBtn.click();
         });
     }
 
@@ -1633,11 +1778,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         renderODs(filtered, filter);
     }
 
-    // Keeps full OD objects addressable by id so the "View Details" modal can
-    // look up complete data (including group members) without stuffing it all
-    // into onclick attributes.
-    let odsById = {};
-
     function ecBadgeClass(status) {
         const s = (status || '').trim().toLowerCase();
         if (s === 'approved') return 'approved';
@@ -1646,18 +1786,75 @@ document.addEventListener('DOMContentLoaded', async () => {
         return 'pending';
     }
 
+    function parseEcMemberRemarksMap(raw) {
+        if (!raw) return {};
+        try {
+            const parsed = JSON.parse(raw);
+            return parsed && typeof parsed === 'object' ? parsed : {};
+        } catch {
+            return {};
+        }
+    }
+
+    function formatTimeRangeLabel(startTime, endTime) {
+        if (!startTime && !endTime) return '';
+        const fmt = (t) => {
+            if (!t) return '';
+            const parts = String(t).split(':');
+            if (parts.length < 2) return t;
+            const h = parseInt(parts[0], 10);
+            const m = parseInt(parts[1], 10);
+            if (isNaN(h) || isNaN(m)) return t;
+            const ampm = h >= 12 ? 'PM' : 'AM';
+            return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${ampm}`;
+        };
+        return `${fmt(startTime)}${endTime ? ' – ' + fmt(endTime) : ''}`;
+    }
+
     function renderEventCoordinatorAckBox(od) {
         if (!od || !od.requiresEventCoordinatorAck) return '';
         const ecStatus = od.eventCoordinatorStatus || 'Pending';
+        const stateCls = ecBadgeClass(ecStatus);
         const ecName = od.eventCoordinatorName ? escHtml(od.eventCoordinatorName) : 'Not Assigned';
         const ackDate = od.eventCoordinatorActionDate ? fmtDT(od.eventCoordinatorActionDate) : '';
         const remarks = od.eventCoordinatorRemarks ? escHtml(od.eventCoordinatorRemarks) : '';
+        const ecRejList = (od.eventCoordinatorRejectedRegisterNumbers || '')
+            .split(',').map(r => r.trim()).filter(Boolean);
+        const auditMap = parseEcMemberRemarksMap(od.eventCoordinatorMemberRemarks);
 
-        let metaLines = `<div class="ec-ack-meta"><strong>Coordinator:</strong> ${ecName}`;
-        if (od.competitionType) metaLines += ` &nbsp;|&nbsp; <strong>Type:</strong> ${escHtml(od.competitionType)}`;
-        metaLines += `</div>`;
-        if (ackDate) metaLines += `<div class="ec-ack-meta"><strong>Acknowledged On:</strong> ${escHtml(ackDate)}</div>`;
-        if (remarks) metaLines += `<div class="ec-ack-meta"><strong>Remarks:</strong> ${remarks}</div>`;
+        const stateHint = stateCls === 'pending'
+            ? 'Awaiting Event Coordinator review before standard Staff approval.'
+            : stateCls === 'approved'
+                ? 'Event Coordinator verified and acknowledged this competition OD.'
+                : stateCls === 'rejected'
+                    ? 'Event Coordinator rejected acknowledgement — override confirmation required to approve.'
+                    : 'No Event Coordinator is currently assigned.';
+
+        let memberRejHtml = '';
+        if (ecRejList.length > 0) {
+            const items = ecRejList.map(reg => {
+                const info = auditMap[reg.toUpperCase()] || auditMap[reg] || {};
+                const stu = lookupStudent(reg) || (od.groupMembers || []).find(m => (m.registerNumber || '').toLowerCase() === reg.toLowerCase());
+                const dispName = stu?.name ? `${stu.name} (${reg})` : reg;
+                const reasonTxt = info.reason ? ` — "${escHtml(info.reason)}"` : '';
+                return `<li><strong>${escHtml(dispName)}</strong>${reasonTxt}</li>`;
+            }).join('');
+            memberRejHtml = `<div class="ec-member-rej-alert"><strong>EC Rejected Group Member(s):</strong><ul>${items}</ul></div>`;
+        }
+
+        let dateEditHtml = '';
+        if (od.isDateEdited) {
+            const origDates = `${fmtDate(od.originalFromDate) || '-'} → ${fmtDate(od.originalToDate) || '-'}`;
+            const origTime = formatTimeRangeLabel(od.originalStartTime, od.originalEndTime);
+            const newDates = `${fmtDate(od.fromDate) || '-'} → ${fmtDate(od.toDate) || '-'}`;
+            const newTime = formatTimeRangeLabel(od.startTime, od.endTime);
+            dateEditHtml = `
+                <div class="ec-date-diff-box">
+                    <div class="ec-date-diff-title">📅 OD Date &amp; Time Updated ${od.dateEditedBy ? 'by ' + escHtml(od.dateEditedBy) : ''}</div>
+                    <div class="ec-date-diff-row"><span class="ec-diff-old">Original: ${escHtml(origDates)}${origTime ? ' (' + escHtml(origTime) + ')' : ''}</span></div>
+                    <div class="ec-date-diff-row"><span class="ec-diff-new">Updated: ${escHtml(newDates)}${newTime ? ' (' + escHtml(newTime) + ')' : ''}</span></div>
+                </div>`;
+        }
 
         let overrideHtml = '';
         if (od.staffOverrideUsed) {
@@ -1665,12 +1862,23 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         return `
-            <div class="ec-ack-box">
-                <div class="ec-ack-header">
-                    <strong>Event Coordinator Acknowledgement:</strong>
-                    <span class="ec-badge ${ecBadgeClass(ecStatus)}">${escHtml(ecStatus)}</span>
+            <div class="ec-status-card ec-state-${stateCls}">
+                <div class="ec-status-card-top">
+                    <div class="ec-status-title-group">
+                        <span class="ec-status-dot ec-dot-${stateCls}"></span>
+                        <strong>Event Coordinator Acknowledgement</strong>
+                    </div>
+                    <span class="ec-badge ${stateCls}">${escHtml(ecStatus)}</span>
                 </div>
-                ${metaLines}
+                <p class="ec-status-hint">${escHtml(stateHint)}</p>
+                <div class="ec-status-grid">
+                    <div><span class="ec-meta-label">Coordinator</span><strong>${ecName}</strong></div>
+                    ${od.competitionType ? `<div><span class="ec-meta-label">Competition Type</span><strong>${escHtml(od.competitionType)}</strong></div>` : ''}
+                    ${ackDate ? `<div><span class="ec-meta-label">Action Date</span><strong>${escHtml(ackDate)}</strong></div>` : ''}
+                    ${remarks ? `<div class="ec-meta-span"><span class="ec-meta-label">Remarks</span><span>${remarks}</span></div>` : ''}
+                </div>
+                ${memberRejHtml}
+                ${dateEditHtml}
                 ${overrideHtml}
             </div>`;
     }
@@ -1767,10 +1975,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                             return `<p class="od-ongoing-lock-note">You've already decided for your class — waiting on another section's staff.</p>`;
                         }
                         const label = od.isGroupOd ? ' My Class' : '';
-                        const pendingBanner = (od.requiresEventCoordinatorAck && (od.eventCoordinatorStatus || '') === 'Pending')
-                            ? `<div class="ec-pending-banner">⏳ Event Coordinator acknowledgement is Pending</div>`
-                            : '';
-                        return `${pendingBanner}<button class="btn-approve" onclick="approveOD(${od.odId},'${esc(od.studentName)}')">✓ Approve${label}</button>
+                        return `<button class="btn-approve" onclick="approveOD(${od.odId},'${esc(od.studentName)}')">✓ Approve${label}</button>
                     <button class="btn-reject"  onclick="rejectOD(${od.odId},'${esc(od.studentName)}')">✕ Reject${label}</button>`;
                     })()}
                 </div>
@@ -1832,10 +2037,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         setEl('odDetailApplied', fmtDT(od.appliedDate));
         setEl('odDetailReason', od.reason || 'No reason provided');
 
-        // Alter-days panel — only show Edit button for still-pending ODs (never for Event Coordinator)
+        // Alter-days panel — Class Staff while Faculty pending OR Event Coordinator before HOD approval
         alterDaysOdId = od.odId;
-        const isPending = !isEventCoordinatorRole() && od.facultyStatus === 'Pending';
-        if (editDatesRow)  editDatesRow.style.display  = isPending ? 'flex' : 'none';
+        const canEditDates = isEventCoordinatorRole()
+            ? (od.hodStatus !== 'Approved')
+            : (od.facultyStatus === 'Pending');
+        if (editDatesRow)  editDatesRow.style.display  = canEditDates ? 'flex' : 'none';
         if (alterPanel)    alterPanel.style.display    = 'none';
         if (alterFromInp)  alterFromInp.value          = toInputDate(od.fromDate);
         if (alterToInp)    alterToInp.value            = toInputDate(od.toDate);
@@ -2018,10 +2225,15 @@ document.addEventListener('DOMContentLoaded', async () => {
         alterSave.disabled = true;
         alterSave.textContent = 'Saving…';
         try {
-            const res = await authFetch(`${API_BASE}/api/OdApply/${alterDaysOdId}/AlterDays`, {
+            const endpointUrl = isEventCoordinatorRole()
+                ? `${API_BASE}/api/Faculty/EventCoordinatorUpdateDateTime/${alterDaysOdId}`
+                : `${API_BASE}/api/OdApply/${alterDaysOdId}/AlterDays`;
+            const res = await authFetch(endpointUrl, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ fromDate: from, toDate: to, startTime: start, endTime: end, numberOfDays: days, editedBy: 'Staff' })
+                body: JSON.stringify(isEventCoordinatorRole()
+                    ? { fromDate: from, toDate: to, startTime: start, endTime: end }
+                    : { fromDate: from, toDate: to, startTime: start, endTime: end, numberOfDays: days, editedBy: 'Staff' })
             });
             if (!res.ok) {
                 const msg = await res.text();
@@ -2272,58 +2484,80 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (e.target === certPreviewOverlay) certPreviewOverlay.classList.remove('active');
     });
 
-    // ── Render group member chips with per-member reject/unreject ──
+    // ── Render group member chips with per-member reject/unreject & EC member rejection ──
     function renderMemberChips(od) {
         const members = (od.registerNumbers || '').split(',').map(r => r.trim()).filter(r => r);
         const rejected = (od.facultyRejectedRegisterNumbers || '').split(',').map(r => r.trim()).filter(r => r);
         const approved = (od.facultyApprovedRegisterNumbers || '').split(',').map(r => r.trim()).filter(r => r);
+        const ecRejected = (od.eventCoordinatorRejectedRegisterNumbers || '').split(',').map(r => r.trim()).filter(r => r);
+        const ecAuditMap = parseEcMemberRemarksMap(od.eventCoordinatorMemberRemarks);
+        const isEcMode = isEventCoordinatorRole();
 
         if (members.length === 0) return '';
 
         const chips = members.map(reg => {
-            const isRejected = rejected.some(r => r.toLowerCase() === reg.toLowerCase());
-            const isApproved = !isRejected && approved.some(r => r.toLowerCase() === reg.toLowerCase());
+            const regLower = reg.toLowerCase();
+            const isRejected = rejected.some(r => r.toLowerCase() === regLower);
+            const isEcRejected = ecRejected.some(r => r.toLowerCase() === regLower);
+            const ecInfo = ecAuditMap[reg.toUpperCase()] || ecAuditMap[reg] || null;
+            const isApproved = !isRejected && !isEcRejected && approved.some(r => r.toLowerCase() === regLower);
             const gmList = od.groupMembers || od.GroupMembers || [];
-            const gm = Array.isArray(gmList) ? gmList.find(m => (m.registerNumber || m.RegisterNumber || '').toLowerCase() === reg.toLowerCase()) : null;
-            const known = reg.toLowerCase() === (od.registerNumber || '').toLowerCase()
+            const gm = Array.isArray(gmList) ? gmList.find(m => (m.registerNumber || m.RegisterNumber || '').toLowerCase() === regLower) : null;
+            const known = regLower === (od.registerNumber || '').toLowerCase()
                 ? { name: od.studentName, department: od.department, section: od.section || od.Section || '', year: od.year ?? od.Year ?? '' }
                 : (gm || lookupStudent(reg));
 
-            const memberDept = reg.toLowerCase() === (od.registerNumber || '').toLowerCase()
+            const memberDept = regLower === (od.registerNumber || '').toLowerCase()
                 ? (od.department || '')
                 : (known?.department || '');
-            const memberSection = reg.toLowerCase() === (od.registerNumber || '').toLowerCase()
+            const memberSection = regLower === (od.registerNumber || '').toLowerCase()
                 ? (od.section || od.Section || '')
                 : (known?.section || '');
-            const memberYear = reg.toLowerCase() === (od.registerNumber || '').toLowerCase()
+            const memberYear = regLower === (od.registerNumber || '').toLowerCase()
                 ? (od.year ?? od.Year ?? '')
                 : (known?.year ?? '');
-            const isMine = !isEventCoordinatorRole()
+
+            const canManageAsClass = !isEcMode
                 && memberDept.trim().toLowerCase() === (dept || '').trim().toLowerCase()
                 && (!section || memberSection.trim().toLowerCase() === (section || '').trim().toLowerCase())
                 && (!year || !memberYear || String(memberYear) === String(year));
+            const canManageAsEc = isEcMode && od.hodStatus !== 'Approved' && !isEcRejected;
+            const isClickable = canManageAsClass || canManageAsEc;
 
-            const label = `${reg}${known?.name ? ' — ' + known.name : ''}${memberSection ? ` (Sec ${memberSection})` : ''}`;
+            const classMeta = [memberDept, memberYear ? `Yr ${memberYear}` : '', memberSection ? `Sec ${memberSection}` : ''].filter(Boolean).join(' · ');
+            const label = `${reg}${known?.name ? ' — ' + known.name : ''}${classMeta ? ` (${classMeta})` : ''}`;
 
-            const stateColor = isRejected ? '#ef4444' : isApproved ? '#10b981' : '#a5b4fc';
-            const stateBg = isRejected ? 'rgba(239,68,68,0.15)' : isApproved ? 'rgba(16,185,129,0.15)' : 'rgba(99,102,241,0.1)';
-            const stateBorder = isRejected ? 'rgba(239,68,68,0.4)' : isApproved ? 'rgba(16,185,129,0.4)' : 'rgba(99,102,241,0.3)';
-            const stateIcon = isRejected ? '✕ ' : isApproved ? '✓ ' : '';
+            const showRed = isRejected || isEcRejected;
+            const stateColor = showRed ? '#ef4444' : isApproved ? '#10b981' : '#a5b4fc';
+            const stateBg = showRed ? 'rgba(239,68,68,0.15)' : isApproved ? 'rgba(16,185,129,0.15)' : 'rgba(99,102,241,0.1)';
+            const stateBorder = showRed ? 'rgba(239,68,68,0.4)' : isApproved ? 'rgba(16,185,129,0.4)' : 'rgba(99,102,241,0.3)';
+            const stateIcon = showRed ? '✕ ' : isApproved ? '✓ ' : '';
+            const ecTag = isEcRejected ? ` <span class="ec-chip-badge" title="${escHtml(ecInfo?.reason || 'Rejected by Event Coordinator')}">[EC Rejected]</span>` : '';
+            const titleText = isEcRejected
+                ? `EC Rejected${ecInfo?.reason ? ': ' + ecInfo.reason : ''}`
+                : (canManageAsEc
+                    ? 'Click to reject this individual group member'
+                    : (canManageAsClass ? 'Your class — click to manage' : 'Another section — only their own class staff can reject/approve them'));
 
             return `
                 <div class="member-chip-wrap" style="display:inline-block;position:relative;margin:4px 6px 4px 0">
-                    <button class="member-chip ${isRejected ? 'rejected' : ''}"
-                        ${isMine ? `onclick="toggleMemberMenu(this, ${od.odId}, '${esc(reg)}')"` : ''}
-                        title="${isMine ? 'Your class — click to manage' : 'Another section — only their own class staff can reject/approve them'}"
+                    <button class="member-chip ${showRed ? 'rejected' : ''}"
+                        ${isClickable ? `onclick="toggleMemberMenu(this, ${od.odId}, '${esc(reg)}')"` : ''}
+                        title="${escHtml(titleText)}"
                         style="padding:6px 14px;border-radius:100px;font-size:12px;font-weight:600;
-                               cursor:${isMine ? 'pointer' : 'default'};
+                               cursor:${isClickable ? 'pointer' : 'default'};
                                border:1px solid ${stateBorder};
                                background:${stateBg};
                                color:${stateColor};
-                               ${isMine ? 'box-shadow:0 0 0 1px rgba(255,255,255,0.25) inset;' : 'opacity:0.85;'}">
-                        ${stateIcon}${escHtml(label)}${isMine ? '' : ' <span style="opacity:0.6;font-weight:400">(other class)</span>'}
+                               ${isClickable ? 'box-shadow:0 0 0 1px rgba(255,255,255,0.25) inset;' : 'opacity:0.85;'}">
+                        ${stateIcon}${escHtml(label)}${ecTag}${!isEcMode && !canManageAsClass ? ' <span style="opacity:0.6;font-weight:400">(other class)</span>' : ''}
                     </button>
-                    ${isMine ? `
+                    ${canManageAsEc ? `
+                    <div class="member-menu" style="display:none;position:absolute;bottom:110%;left:0;z-index:10;
+                         background:#1e293b;border:1px solid rgba(255,255,255,0.15);border-radius:8px;padding:6px;
+                         box-shadow:0 8px 20px rgba(0,0,0,0.4);white-space:nowrap">
+                        <button type="button" onclick="openEcRejectMemberModal(${od.odId}, '${esc(reg)}')" style="background:rgba(239,68,68,0.15);color:#ef4444;border:1px solid rgba(239,68,68,0.3);border-radius:6px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer">Reject Member &amp; Edit Time</button>
+                    </div>` : (canManageAsClass ? `
                     <div class="member-menu" style="display:none;position:absolute;bottom:110%;left:0;z-index:10;
                          background:#1e293b;border:1px solid rgba(255,255,255,0.15);border-radius:8px;padding:6px;
                          box-shadow:0 8px 20px rgba(0,0,0,0.4);white-space:nowrap">
@@ -2331,7 +2565,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                             ? `<button onclick="unrejectMember(${od.odId}, '${esc(reg)}')" style="background:rgba(16,185,129,0.15);color:#10b981;border:1px solid rgba(16,185,129,0.3);border-radius:6px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer">Undo Reject</button>`
                             : `<button onclick="rejectMember(${od.odId}, '${esc(reg)}')" style="background:rgba(239,68,68,0.15);color:#ef4444;border:1px solid rgba(239,68,68,0.3);border-radius:6px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer">Reject This Member</button>`
                         }
-                    </div>` : ''}
+                    </div>` : '')}
                 </div>`;
         }).join('');
 
@@ -2699,6 +2933,115 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         } catch (err) { console.error(err); showToast('error', 'Network error'); }
     };
+
+    const ecRejectMemberOverlay = document.getElementById('ecRejectMemberOverlay');
+    const ecRejectMemberForm = document.getElementById('ecRejectMemberForm');
+    const ecRejectDatesCheck = document.getElementById('ecRejectUpdateDatesCheck');
+    const ecRejectDatesSection = document.getElementById('ecRejectDatesSection');
+
+    function closeEcRejectMemberModal() {
+        if (ecRejectMemberOverlay) {
+            ecRejectMemberOverlay.style.display = 'none';
+            ecRejectMemberOverlay.classList.remove('active');
+        }
+    }
+
+    ecRejectDatesCheck?.addEventListener('change', () => {
+        if (ecRejectDatesSection) ecRejectDatesSection.style.display = ecRejectDatesCheck.checked ? 'grid' : 'none';
+    });
+    document.getElementById('ecRejectMemberCloseBtn')?.addEventListener('click', closeEcRejectMemberModal);
+    document.getElementById('ecRejectMemberCancelBtn')?.addEventListener('click', closeEcRejectMemberModal);
+    ecRejectMemberOverlay?.addEventListener('click', (e) => {
+        if (e.target === ecRejectMemberOverlay) closeEcRejectMemberModal();
+    });
+
+    window.openEcRejectMemberModal = (odId, reg) => {
+        document.querySelectorAll('.member-menu').forEach(m => m.style.display = 'none');
+        const od = odsById[odId];
+        if (!od || !ecRejectMemberOverlay) return;
+
+        const gmList = od.groupMembers || od.GroupMembers || [];
+        const gm = Array.isArray(gmList) ? gmList.find(m => (m.registerNumber || m.RegisterNumber || '').toLowerCase() === reg.toLowerCase()) : null;
+        const known = reg.toLowerCase() === (od.registerNumber || '').toLowerCase()
+            ? { name: od.studentName, department: od.department, section: od.section, year: od.year }
+            : (gm || lookupStudent(reg));
+
+        document.getElementById('ecRejectOdId').value = String(odId);
+        document.getElementById('ecRejectRegNo').value = reg;
+        document.getElementById('ecRejectMemberReason').value = '';
+        if (ecRejectDatesCheck) ecRejectDatesCheck.checked = false;
+        if (ecRejectDatesSection) ecRejectDatesSection.style.display = 'none';
+
+        document.getElementById('ecRejectFromDate').value = toInputDate(od.fromDate);
+        document.getElementById('ecRejectToDate').value = toInputDate(od.toDate);
+        document.getElementById('ecRejectStartTime').value = od.startTime || '';
+        document.getElementById('ecRejectEndTime').value = od.endTime || '';
+
+        const infoBox = document.getElementById('ecRejectMemberInfoBox');
+        if (infoBox) {
+            infoBox.innerHTML = `
+                <div><strong>${escHtml(known?.name || reg)}</strong> (${escHtml(reg)})</div>
+                <div class="ec-member-info-meta">Dept: ${escHtml(known?.department || od.department || '-')} &bull; Year: ${escHtml(String(known?.year ?? '-'))} &bull; Section: ${escHtml(known?.section || '-')}</div>
+                <div class="ec-member-info-meta">Current OD: ${escHtml(fmtDate(od.fromDate))} → ${escHtml(fmtDate(od.toDate))}${od.startTime ? ` (${escHtml(od.startTime)} - ${escHtml(od.endTime || '')})` : ''}</div>`;
+        }
+
+        ecRejectMemberOverlay.style.display = 'flex';
+        ecRejectMemberOverlay.classList.add('active');
+    };
+
+    ecRejectMemberForm?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const odId = parseInt(document.getElementById('ecRejectOdId')?.value || '0', 10);
+        const regNo = (document.getElementById('ecRejectRegNo')?.value || '').trim();
+        const reason = (document.getElementById('ecRejectMemberReason')?.value || '').trim();
+        if (!reason) {
+            showToast('error', 'Please enter a rejection reason.');
+            return;
+        }
+
+        const payload = { registerNumber: regNo, reason };
+        if (ecRejectDatesCheck?.checked) {
+            const fromDate = document.getElementById('ecRejectFromDate')?.value || '';
+            const toDate = document.getElementById('ecRejectToDate')?.value || fromDate;
+            const startTime = document.getElementById('ecRejectStartTime')?.value || '';
+            const endTime = document.getElementById('ecRejectEndTime')?.value || '';
+            if (!fromDate || !toDate || toDate < fromDate) {
+                showToast('error', 'To Date must be on or after From Date.');
+                return;
+            }
+            if ((startTime || endTime) && (!startTime || !endTime || endTime <= startTime)) {
+                showToast('error', 'End Time must be later than Start Time.');
+                return;
+            }
+            payload.fromDate = fromDate;
+            payload.toDate = toDate;
+            payload.startTime = startTime || null;
+            payload.endTime = endTime || null;
+        }
+
+        const submitBtn = document.getElementById('ecRejectMemberSubmitBtn');
+        if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Saving...'; }
+        try {
+            const res = await authFetch(`${API_BASE}/api/Faculty/EventCoordinatorRejectMember/${odId}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            if (!res.ok) {
+                const errObj = await res.json().catch(() => null);
+                showToast('error', errObj?.message || 'Failed to reject group member.');
+                return;
+            }
+            closeEcRejectMemberModal();
+            showToast('success', `${regNo} rejected by Event Coordinator.`);
+            await loadODs();
+        } catch (err) {
+            console.error(err);
+            showToast('error', 'Network error while rejecting group member.');
+        } finally {
+            if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Reject Member'; }
+        }
+    });
 
     // Close member menus when clicking elsewhere
     document.addEventListener('click', (e) => {

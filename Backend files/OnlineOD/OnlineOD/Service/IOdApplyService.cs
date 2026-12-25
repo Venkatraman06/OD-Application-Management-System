@@ -27,7 +27,7 @@ namespace OnlineOD.Service
         Task<OdApply> CreateOdApplyAsync(OdApplyDto dto);
         Task<(bool success, string? error)> DeleteOdApplyAsync(int id);
         Task<List<OdApply>> GetByStudentIdAsync(int studentId);
-        Task<List<OdApply>> GetByDepartmentAsync(string department, string? section = null, int? year = null);
+        Task<List<OdApply>> GetByDepartmentAsync(string department, string? section = null, int? year = null, string? category = null);
         Task<List<OdApply>> GetApprovedByFacultyAsync(string department);
 
         // Returns the distinct class sections actually involved in this OD —
@@ -55,7 +55,8 @@ namespace OnlineOD.Service
             int? studentYear = null,
             int? semester = null,
             string? section = null,
-            string? eventName = null);
+            string? eventName = null,
+            string? category = null);
 
         // Section-aware faculty decision. A group OD can span multiple class
         // sections (e.g. Section A + Section B students in one group) — this
@@ -66,6 +67,22 @@ namespace OnlineOD.Service
         Task<StaffApprovalResult> ApproveByStaffWithOverrideAsync(int odId, string status, int staffId, bool overrideAck = false, string? overrideReason = null);
         Task<List<OdApply>> GetForEventCoordinatorAsync(int staffId);
         Task<EventCoordinatorAckResult> AcknowledgeByEventCoordinatorAsync(int odId, int coordinatorStaffId, string status, string? remarks = null);
+        Task<EventCoordinatorAckResult> RejectMemberByEventCoordinatorAsync(
+            int odId,
+            int coordinatorStaffId,
+            string registerNumber,
+            string reason,
+            string? fromDate = null,
+            string? toDate = null,
+            string? startTime = null,
+            string? endTime = null);
+        Task<EventCoordinatorAckResult> UpdateEventCoordinatorDateTimeAsync(
+            int odId,
+            int coordinatorStaffId,
+            string fromDate,
+            string toDate,
+            string? startTime = null,
+            string? endTime = null);
 
         Task<OdApply?> UpdateHodStatusAsync(int odId, string status);
         Task<(OdApply? od, bool conflict)> FinalApproveHodAsync(int odId, string status, string? hodDepartment = null);
@@ -113,7 +130,8 @@ namespace OnlineOD.Service
             string? endDate = null,
             int? year = null,
             string? section = null,
-            int? competitionTypeId = null);
+            int? competitionTypeId = null,
+            string? category = null);
 
         /// <summary>
         /// Generates a real Microsoft Excel (.xlsx) workbook for the filtered OD report records.
@@ -131,6 +149,7 @@ namespace OnlineOD.Service
             string? endDate = null,
             int? year = null,
             string? section = null,
-            int? competitionTypeId = null);
+            int? competitionTypeId = null,
+            string? category = null);
     }
 }

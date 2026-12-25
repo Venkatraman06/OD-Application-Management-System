@@ -47,7 +47,8 @@ namespace OnlineOD.Controllers
                 return BadRequest(new { message = "Admin ID and Password are required." });
             }
 
-            var admin = await _context.Admins.FirstOrDefaultAsync(a => a.AdminId.ToLower() == dto.AdminId.Trim().ToLower());
+            var normalizedAdminId = dto.AdminId.Trim().ToLower();
+            var admin = await _context.Admins.FirstOrDefaultAsync(a => a.AdminId.Trim().ToLower() == normalizedAdminId);
 
             if (admin == null)
             {
@@ -719,6 +720,64 @@ namespace OnlineOD.Controllers
             return Ok(new { message = "Certificate deleted successfully." });
         }
 
+        public class BulkClearConfirmRequest
+        {
+            public string? ConfirmText { get; set; }
+        }
+
+        // DELETE /api/Admin/Certificates/ClearAll
+        // Permanently deletes all certificate rows and clears legacy OD certificate references,
+        // without deleting Students, Staff, HODs, Events, or OD applications.
+        [HttpDelete("Certificates/ClearAll")]
+        public async Task<IActionResult> ClearAllCertificates([FromQuery] string? confirm = null, [FromBody] BulkClearConfirmRequest? body = null)
+        {
+            var phrase = (body?.ConfirmText ?? confirm ?? "").Trim();
+            if (!string.Equals(phrase, "CLEAR ALL CERTIFICATES", StringComparison.Ordinal))
+            {
+                return BadRequest(new { message = "Confirmation phrase 'CLEAR ALL CERTIFICATES' is required." });
+            }
+
+            var photoUrls = await _context.OdCertificates
+                .AsNoTracking()
+                .Where(c => c.CertificatePhotoUrl != null && c.CertificatePhotoUrl != "")
+                .Select(c => c.CertificatePhotoUrl!)
+                .Concat(_context.OdApplies
+                    .AsNoTracking()
+                    .Where(o => o.CertificatePhotoUrl != null && o.CertificatePhotoUrl != "")
+                    .Select(o => o.CertificatePhotoUrl!))
+                .Distinct()
+                .ToListAsync();
+
+            int deletedCertificates = 0;
+            int clearedLegacyOds = 0;
+
+            var strategy = _context.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async () =>
+            {
+                using var tx = await _context.Database.BeginTransactionAsync();
+                deletedCertificates = await _context.OdCertificates.ExecuteDeleteAsync();
+                clearedLegacyOds = await _context.OdApplies
+                    .Where(o => o.CertificatePhotoUrl != null || o.WinningStatus != null || o.CertificateVerified)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(o => o.CertificatePhotoUrl, (string?)null)
+                        .SetProperty(o => o.WinningStatus, (string?)null)
+                        .SetProperty(o => o.CertificateVerified, false));
+                await tx.CommitAsync();
+            });
+
+            CleanupUploadFilesBestEffort(photoUrls);
+
+            var adminActor = User.FindFirst("adminId")?.Value ?? User.Identity?.Name ?? "Admin";
+            Console.WriteLine($"[AdminBulkClear] Admin '{adminActor}' cleared all certificates: {deletedCertificates} OdCertificate row(s), {clearedLegacyOds} legacy OdApply certificate ref(s).");
+
+            return Ok(new
+            {
+                message = $"Cleared {deletedCertificates} certificate record(s) and reset {clearedLegacyOds} legacy OD certificate reference(s).",
+                deletedCertificates,
+                clearedLegacyOds
+            });
+        }
+
         // GET /api/Admin/ODRequests/{id}
         [HttpGet("ODRequests/{id}")]
         public async Task<IActionResult> GetOdRequestById(int id)
@@ -823,6 +882,83 @@ namespace OnlineOD.Controllers
             await _context.SaveChangesAsync();
 
             return Ok(new { message = "OD request deleted successfully." });
+        }
+
+        // DELETE /api/Admin/ODRequests/ClearAll
+        // Permanently deletes all OD request records and their child certificate records,
+        // without deleting Students, Staff, HODs, Admins, or Events.
+        [HttpDelete("ODRequests/ClearAll")]
+        public async Task<IActionResult> ClearAllOdRequests([FromQuery] string? confirm = null, [FromBody] BulkClearConfirmRequest? body = null)
+        {
+            var phrase = (body?.ConfirmText ?? confirm ?? "").Trim();
+            if (!string.Equals(phrase, "CLEAR ALL OD REQUESTS", StringComparison.Ordinal))
+            {
+                return BadRequest(new { message = "Confirmation phrase 'CLEAR ALL OD REQUESTS' is required." });
+            }
+
+            var photoUrls = await _context.OdCertificates
+                .AsNoTracking()
+                .Where(c => c.CertificatePhotoUrl != null && c.CertificatePhotoUrl != "")
+                .Select(c => c.CertificatePhotoUrl!)
+                .Concat(_context.OdApplies
+                    .AsNoTracking()
+                    .Where(o => o.CertificatePhotoUrl != null && o.CertificatePhotoUrl != "")
+                    .Select(o => o.CertificatePhotoUrl!))
+                .Distinct()
+                .ToListAsync();
+
+            int deletedCertificates = 0;
+            int deletedOdRequests = 0;
+
+            var strategy = _context.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async () =>
+            {
+                using var tx = await _context.Database.BeginTransactionAsync();
+                deletedCertificates = await _context.OdCertificates.ExecuteDeleteAsync();
+                deletedOdRequests = await _context.OdApplies.ExecuteDeleteAsync();
+                await tx.CommitAsync();
+            });
+
+            CleanupUploadFilesBestEffort(photoUrls);
+
+            var adminActor = User.FindFirst("adminId")?.Value ?? User.Identity?.Name ?? "Admin";
+            Console.WriteLine($"[AdminBulkClear] Admin '{adminActor}' cleared all OD requests: {deletedOdRequests} OdApply row(s), {deletedCertificates} child OdCertificate row(s).");
+
+            return Ok(new
+            {
+                message = $"Cleared {deletedOdRequests} OD request(s) and {deletedCertificates} associated certificate record(s).",
+                deletedOdRequests,
+                deletedCertificates
+            });
+        }
+
+        private void CleanupUploadFilesBestEffort(IEnumerable<string> photoUrls)
+        {
+            try
+            {
+                var uploadsRoot = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "uploads"));
+                if (!Directory.Exists(uploadsRoot)) return;
+                var signaturesRoot = Path.GetFullPath(Path.Combine(uploadsRoot, "signatures"));
+
+                foreach (var rawUrl in photoUrls)
+                {
+                    if (string.IsNullOrWhiteSpace(rawUrl) || !rawUrl.StartsWith("/uploads/", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    var relPath = rawUrl.TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
+                    var fullPath = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", relPath));
+                    if (!fullPath.StartsWith(uploadsRoot, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (fullPath.StartsWith(signaturesRoot, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (System.IO.File.Exists(fullPath))
+                    {
+                        System.IO.File.Delete(fullPath);
+                    }
+                }
+            }
+            catch
+            {
+                // Physical file cleanup must not fail DB clear operation
+            }
         }
 
         // ── Account Activation / Deactivation ────────────────────────

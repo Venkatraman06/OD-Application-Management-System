@@ -1911,6 +1911,98 @@ function initAdminApp() {
         filterAndRenderOdRequests();
     });
 
+    // ── Bulk Clear All Modal & Handlers (Update 9) ──
+    const bulkClearOverlay = document.getElementById('bulkClearConfirmOverlay');
+    const bulkClearPhraseInput = document.getElementById('bulkClearPhraseInput');
+    const bulkClearConfirmBtn = document.getElementById('bulkClearConfirmBtn');
+    const bulkClearCancelBtn = document.getElementById('bulkClearCancelBtn');
+    let pendingBulkClear = null;
+
+    function closeBulkClearModal() {
+        pendingBulkClear = null;
+        if (bulkClearPhraseInput) bulkClearPhraseInput.value = '';
+        if (bulkClearConfirmBtn) {
+            bulkClearConfirmBtn.disabled = true;
+            bulkClearConfirmBtn.textContent = 'Confirm Clear All';
+        }
+        if (bulkClearOverlay) bulkClearOverlay.classList.remove('active');
+    }
+
+    function openBulkClearModal(kind) {
+        const isOd = kind === 'odrequests';
+        const phrase = isOd ? 'CLEAR ALL OD REQUESTS' : 'CLEAR ALL CERTIFICATES';
+        pendingBulkClear = { kind, phrase };
+        const titleEl = document.getElementById('bulkClearTitle');
+        const descEl = document.getElementById('bulkClearDesc');
+        const lblEl = document.getElementById('bulkClearPhraseLabel');
+        if (titleEl) titleEl.textContent = isOd ? 'Clear All OD Requests?' : 'Clear All Certificates?';
+        if (descEl) {
+            descEl.textContent = isOd
+                ? 'This will permanently delete ALL OD applications and their associated certificate records from the database. Student, Staff, HOD, and Event records will remain untouched.'
+                : 'This will permanently delete ALL uploaded certificate records and reset OD certificate references. OD applications, Students, Staff, and HOD records will remain untouched.';
+        }
+        if (lblEl) lblEl.innerHTML = `Type <code>${phrase}</code> to confirm:`;
+        if (bulkClearPhraseInput) {
+            bulkClearPhraseInput.value = '';
+            bulkClearPhraseInput.placeholder = phrase;
+        }
+        if (bulkClearConfirmBtn) {
+            bulkClearConfirmBtn.disabled = true;
+            bulkClearConfirmBtn.textContent = isOd ? 'Clear All OD Requests' : 'Clear All Certificates';
+        }
+        if (bulkClearOverlay) bulkClearOverlay.classList.add('active');
+        setTimeout(() => bulkClearPhraseInput?.focus(), 40);
+    }
+
+    bulkClearPhraseInput?.addEventListener('input', () => {
+        if (!pendingBulkClear || !bulkClearConfirmBtn) return;
+        bulkClearConfirmBtn.disabled = bulkClearPhraseInput.value.trim() !== pendingBulkClear.phrase;
+    });
+    bulkClearCancelBtn?.addEventListener('click', closeBulkClearModal);
+    bulkClearOverlay?.addEventListener('click', (e) => {
+        if (e.target === bulkClearOverlay) closeBulkClearModal();
+    });
+
+    bulkClearConfirmBtn?.addEventListener('click', async () => {
+        if (!pendingBulkClear) return;
+        const { kind, phrase } = pendingBulkClear;
+        if ((bulkClearPhraseInput?.value || '').trim() !== phrase) return;
+
+        bulkClearConfirmBtn.disabled = true;
+        bulkClearConfirmBtn.textContent = 'Clearing...';
+        try {
+            const url = kind === 'odrequests'
+                ? `${API_BASE}/api/Admin/ODRequests/ClearAll`
+                : `${API_BASE}/api/Admin/Certificates/ClearAll`;
+            const res = await adminFetch(url, {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ confirmText: phrase })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                showToast('error', data?.message || 'Failed to clear records.');
+                return;
+            }
+            showToast('success', data?.message || 'Records cleared successfully.');
+            closeBulkClearModal();
+            if (kind === 'odrequests') {
+                await loadOdRequests();
+                await loadCertificates();
+            } else {
+                await loadCertificates();
+            }
+        } catch (err) {
+            console.error(err);
+            showToast('error', 'Network error while clearing records.');
+        } finally {
+            if (bulkClearConfirmBtn) bulkClearConfirmBtn.disabled = false;
+        }
+    });
+
+    document.getElementById('clearAllOdRequestsBtn')?.addEventListener('click', () => openBulkClearModal('odrequests'));
+    document.getElementById('clearAllCertificatesBtn')?.addEventListener('click', () => openBulkClearModal('certificates'));
+
     document.getElementById('refreshOdRequestsBtn')?.addEventListener('click', () => {
         loadOdRequests();
     });

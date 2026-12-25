@@ -57,7 +57,7 @@ namespace OnlineOD.Controllers
                     return Ok(ecOds);
                 }
 
-                var classOds = await _service.GetByDepartmentAsync(authStaff.Department ?? "", authStaff.Section, authStaff.Year);
+                var classOds = await _service.GetByDepartmentAsync(authStaff.Department ?? "", authStaff.Section, authStaff.Year, authStaff.Category);
                 return Ok(classOds);
             }
             else if (User.IsInRole("HOD"))
@@ -126,7 +126,7 @@ namespace OnlineOD.Controllers
                 bool matchesClass = false;
                 if (authStaff.HasClassCoordinatorRole)
                 {
-                    var classOds = await _service.GetByDepartmentAsync(authStaff.Department ?? "", authStaff.Section, authStaff.Year);
+                    var classOds = await _service.GetByDepartmentAsync(authStaff.Department ?? "", authStaff.Section, authStaff.Year, authStaff.Category);
                     matchesClass = classOds.Any(x => x.OdId == od.OdId);
                 }
 
@@ -242,7 +242,7 @@ namespace OnlineOD.Controllers
                 }
                 else
                 {
-                    all = await _service.GetByDepartmentAsync(authStaff.Department ?? "", authStaff.Section, authStaff.Year);
+                    all = await _service.GetByDepartmentAsync(authStaff.Department ?? "", authStaff.Section, authStaff.Year, authStaff.Category);
                 }
             }
             else if (User.IsInRole("HOD"))
@@ -343,12 +343,14 @@ namespace OnlineOD.Controllers
                     ? $"Year {applicantStudent.Year} - Section {result.Section}"
                     : (!string.IsNullOrWhiteSpace(result.Section) ? $"Section {result.Section}" : "");
 
+                var applicantCat = (applicantStudent.Category ?? "UG").Trim().ToLower();
                 var staffList = await _staffService.GetAllStaffSummaryAsync();
                 var deptStaff = staffList.Where(s =>
                     s.IsActive &&
                     s.HasClassCoordinatorRole &&
                     s.Department != null &&
                     s.Department.Trim().ToLower() == targetDept &&
+                    (result.IsGroupOd || string.IsNullOrEmpty(s.Category) || s.Category.Trim().ToLower() == applicantCat) &&
                     s.Section != null &&
                     normalizedInvolved.Contains(NormalizeSection(s.Section)) &&
                     (result.IsGroupOd || applicantStudent.Year <= 0 || !s.Year.HasValue || s.Year.Value <= 0 || s.Year.Value == applicantStudent.Year) &&
@@ -637,7 +639,7 @@ namespace OnlineOD.Controllers
                 if (!authStaff.HasClassCoordinatorRole)
                     return StatusCode(403, new { message = "Event Coordinators cannot alter OD dates." });
 
-                var classOds = await _service.GetByDepartmentAsync(authStaff.Department ?? "", authStaff.Section, authStaff.Year);
+                var classOds = await _service.GetByDepartmentAsync(authStaff.Department ?? "", authStaff.Section, authStaff.Year, authStaff.Category);
                 if (!classOds.Any(x => x.OdId == odId))
                     return StatusCode(403, new { message = "You are not authorized to alter ODs outside of your assigned class." });
 
@@ -827,7 +829,7 @@ namespace OnlineOD.Controllers
                 bool allowedViaClass = false;
                 if (authStaff.HasClassCoordinatorRole)
                 {
-                    var classOds = await _service.GetByDepartmentAsync(authStaff.Department ?? "", authStaff.Section, authStaff.Year);
+                    var classOds = await _service.GetByDepartmentAsync(authStaff.Department ?? "", authStaff.Section, authStaff.Year, authStaff.Category);
                     allowedViaClass = classOds.Any(x => x.OdId == odId);
                 }
 
@@ -907,7 +909,7 @@ namespace OnlineOD.Controllers
                 {
                     section = authStaff.Section;
                     year = authStaff.Year;
-                    category = null;
+                    category = authStaff.Category ?? "UG";
                     classFilter = null;
                 }
             }
@@ -930,7 +932,7 @@ namespace OnlineOD.Controllers
             return Ok(data);
         }
 
-        // GET /api/OdApply/EventCoordinatorAnalytics?academicYear=...&studentYear=...&semester=...&section=...&eventName=...
+        // GET /api/OdApply/EventCoordinatorAnalytics?academicYear=...&studentYear=...&semester=...&section=...&eventName=...&category=...
         // Rich analytics for Event Coordinators (and Dual-Role Coordination Acknowledgement view),
         // strictly scoped on the server to the coordinator's Department + CompetitionTypeId.
         [Authorize(Roles = "Staff")]
@@ -940,7 +942,8 @@ namespace OnlineOD.Controllers
             [FromQuery] int? studentYear = null,
             [FromQuery] int? semester = null,
             [FromQuery] string? section = null,
-            [FromQuery] string? eventName = null)
+            [FromQuery] string? eventName = null,
+            [FromQuery] string? category = null)
         {
             var staffIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
             if (string.IsNullOrEmpty(staffIdClaim) || !int.TryParse(staffIdClaim, out var authStaffId) || authStaffId <= 0)
@@ -955,7 +958,7 @@ namespace OnlineOD.Controllers
 
             try
             {
-                var summary = await _service.GetEventCoordinatorAnalyticsAsync(authStaffId, academicYear, studentYear, semester, section, eventName);
+                var summary = await _service.GetEventCoordinatorAnalyticsAsync(authStaffId, academicYear, studentYear, semester, section, eventName, category);
                 return Ok(summary);
             }
             catch (UnauthorizedAccessException ex)
@@ -987,6 +990,7 @@ namespace OnlineOD.Controllers
             [FromQuery] string? mode = null)
         {
             int? competitionTypeId = null;
+            string? classCategory = null;
 
             if (User.IsInRole("Staff"))
             {
@@ -1012,6 +1016,7 @@ namespace OnlineOD.Controllers
                     department = authStaff.Department;
                     year = authStaff.Year;
                     section = authStaff.Section;
+                    classCategory = authStaff.Category ?? "UG";
                 }
             }
             else if (User.IsInRole("HOD"))
@@ -1028,7 +1033,7 @@ namespace OnlineOD.Controllers
             }
 
             var results = await _service.SearchOdReportsAsync(
-                department, studentName, registerNumber, classYearSection, eventName, collegeName, odType, certification, startDate, endDate, year, section, competitionTypeId);
+                department, studentName, registerNumber, classYearSection, eventName, collegeName, odType, certification, startDate, endDate, year, section, competitionTypeId, classCategory);
             return Ok(results);
         }
 
@@ -1054,6 +1059,7 @@ namespace OnlineOD.Controllers
             [FromQuery] string? mode = null)
         {
             int? competitionTypeId = null;
+            string? classCategory = null;
 
             if (User.IsInRole("Staff"))
             {
@@ -1079,6 +1085,7 @@ namespace OnlineOD.Controllers
                     department = authStaff.Department;
                     year = authStaff.Year;
                     section = authStaff.Section;
+                    classCategory = authStaff.Category ?? "UG";
                 }
             }
             else if (User.IsInRole("HOD"))
@@ -1095,7 +1102,7 @@ namespace OnlineOD.Controllers
             }
 
             var excelBytes = await _service.GenerateOdReportExcelAsync(
-                department, studentName, registerNumber, classYearSection, eventName, collegeName, odType, certification, startDate, endDate, year, section, competitionTypeId);
+                department, studentName, registerNumber, classYearSection, eventName, collegeName, odType, certification, startDate, endDate, year, section, competitionTypeId, classCategory);
 
             var deptSanitized = string.IsNullOrWhiteSpace(department) ? "All" : department.Trim().Replace(" ", "_");
             var fileName = $"OD_Report_{deptSanitized}_{DateTime.Now:yyyyMMdd_HHmmss}.xlsx";
@@ -1136,7 +1143,7 @@ namespace OnlineOD.Controllers
                 bool allowedViaClass = false;
                 if (authStaff.HasClassCoordinatorRole)
                 {
-                    var classOds = await _service.GetByDepartmentAsync(authStaff.Department ?? "", authStaff.Section, authStaff.Year);
+                    var classOds = await _service.GetByDepartmentAsync(authStaff.Department ?? "", authStaff.Section, authStaff.Year, authStaff.Category);
                     allowedViaClass = classOds.Any(x => x.OdId == odId);
                 }
 

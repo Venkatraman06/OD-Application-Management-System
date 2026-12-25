@@ -364,12 +364,13 @@ namespace OnlineOD.Controllers
         [HttpPost("Login")]
         public async Task<IActionResult> Login([FromBody] StaffLoginDto dto)
         {
-            if (dto == null || string.IsNullOrEmpty(dto.Name) || string.IsNullOrEmpty(dto.Password))
-                return BadRequest("Username and Password are required");
+            var employeeNumber = dto?.EffectiveEmployeeNumber ?? string.Empty;
+            if (dto == null || string.IsNullOrWhiteSpace(employeeNumber) || string.IsNullOrEmpty(dto.Password))
+                return BadRequest(new { message = "Employee Number and Password are required." });
 
-            var staff = await _staffService.LoginAsync(dto.Name, dto.Password);
+            var staff = await _staffService.LoginAsync(employeeNumber, dto.Password);
             if (staff == null)
-                return Unauthorized("Invalid username or password");
+                return Unauthorized(new { message = "Invalid Employee Number or password." });
 
             if (!staff.IsActive)
                 return StatusCode(403, new { message = "Your account has been deactivated. Please contact the administrator." });
@@ -399,7 +400,7 @@ namespace OnlineOD.Controllers
         // Pure Event Coordinators (no Class Coordinator role) fall back to their EC competition ODs.
         [Authorize(Roles = "Staff,Admin")]
         [HttpGet("PendingODs/{department}")]
-        public async Task<IActionResult> GetPendingODs(string department, [FromQuery] string? section = null, [FromQuery] int? year = null)
+        public async Task<IActionResult> GetPendingODs(string department, [FromQuery] string? section = null, [FromQuery] int? year = null, [FromQuery] string? category = null)
         {
             Staff? authStaff = null;
             if (User.IsInRole("Staff"))
@@ -415,6 +416,7 @@ namespace OnlineOD.Controllers
                 department = authStaff.Department ?? "";
                 section = authStaff.Section;
                 year = authStaff.Year;
+                category = authStaff.Category ?? "UG";
             }
 
             List<OdApply> ods;
@@ -424,7 +426,7 @@ namespace OnlineOD.Controllers
             }
             else
             {
-                ods = await _odService.GetByDepartmentAsync(department, section, year);
+                ods = await _odService.GetByDepartmentAsync(department, section, year, category);
             }
 
             var withCerts = await _odService.AttachCertificatesAsync(ods);
@@ -501,6 +503,7 @@ namespace OnlineOD.Controllers
                     s.Department.Trim().ToLower() == targetDept &&
                     !string.IsNullOrEmpty(s.Email) &&
                     (normalizedInvolved.Count == 0 || (s.Section != null && normalizedInvolved.Contains(NormalizeSection(s.Section)))) &&
+                    (od.IsGroupOd || (string.IsNullOrEmpty(s.Category) || string.Equals(s.Category.Trim(), (dto?.Category ?? "UG").Trim(), StringComparison.OrdinalIgnoreCase))) &&
                     (od.IsGroupOd || !dto?.Year.HasValue == true || !s.Year.HasValue || s.Year.Value <= 0 || s.Year.Value == dto!.Year!.Value)
                 ).ToList();
 
@@ -561,8 +564,262 @@ namespace OnlineOD.Controllers
                 od.EventCoordinatorName,
                 od.EventCoordinatorActionDate,
                 od.EventCoordinatorRemarks,
+                od.EventCoordinatorRejectedRegisterNumbers,
+                od.EventCoordinatorMemberRemarks,
                 emailStatus,
                 emailDetail
+            });
+        }
+
+        public class EventCoordinatorMemberRejectRequest
+        {
+            public string RegisterNumber { get; set; } = string.Empty;
+            public string Reason { get; set; } = string.Empty;
+            public string? FromDate { get; set; }
+            public string? ToDate { get; set; }
+            public string? StartTime { get; set; }
+            public string? EndTime { get; set; }
+        }
+
+        public class EventCoordinatorDateTimeRequest
+        {
+            public string FromDate { get; set; } = string.Empty;
+            public string? ToDate { get; set; }
+            public string? StartTime { get; set; }
+            public string? EndTime { get; set; }
+        }
+
+        [Authorize(Roles = "Staff")]
+        [HttpPut("EventCoordinatorRejectMember/{odId}")]
+        public async Task<IActionResult> EventCoordinatorRejectMember(int odId, [FromBody] EventCoordinatorMemberRejectRequest? req)
+        {
+            var staffIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (string.IsNullOrEmpty(staffIdClaim) || !int.TryParse(staffIdClaim, out var authStaffId) || authStaffId <= 0)
+                return Unauthorized(new { message = "Invalid or missing staff authentication token." });
+
+            var authStaff = await _staffService.GetStaffAuthInfoAsync(authStaffId);
+            if (authStaff == null || !authStaff.IsActive)
+                return StatusCode(403, new { message = "Your staff account has been deactivated." });
+
+            if (!authStaff.HasEventCoordinatorRole)
+                return StatusCode(403, new { message = "Only an Event Coordinator can reject individual group members on competition ODs." });
+
+            var res = await _odService.RejectMemberByEventCoordinatorAsync(
+                odId,
+                authStaffId,
+                req?.RegisterNumber ?? "",
+                req?.Reason ?? "",
+                req?.FromDate,
+                req?.ToDate,
+                req?.StartTime,
+                req?.EndTime);
+
+            if (!res.Success || res.Od == null)
+                return StatusCode(res.StatusCode, new { message = res.Error ?? "Failed to reject group member." });
+
+            var od = res.Od;
+            string emailStatus = "not_applicable";
+            string? emailDetail = null;
+
+            try
+            {
+                var dto = (await _odService.AttachCertificatesAsync(new List<OdApply> { od })).FirstOrDefault();
+                var memberDto = dto?.GroupMembers?.FirstOrDefault(m =>
+                    string.Equals((m.RegisterNumber ?? "").Trim(), (req?.RegisterNumber ?? "").Trim(), StringComparison.OrdinalIgnoreCase));
+
+                var allStaff = await _staffService.GetAllStaffSummaryAsync();
+                var targetDept = (od.department ?? "").Trim().ToLower();
+                var memberSec = NormalizeSection(memberDto?.Section ?? od.Section);
+                var memberCat = (memberDto?.Category ?? dto?.Category ?? "UG").Trim().ToLower();
+                var memberYr = memberDto?.Year ?? dto?.Year;
+
+                // Notify the rejected member's Class Staff; if dates were edited, also notify all involved Class Staff
+                var involvedSections = od.IsDateEdited
+                    ? (await _odService.GetInvolvedSectionsAsync(od)).Select(NormalizeSection).Where(s => !string.IsNullOrEmpty(s)).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                    : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                var recipientStaff = allStaff.Where(s =>
+                    s.IsActive &&
+                    s.HasClassCoordinatorRole &&
+                    !string.IsNullOrEmpty(s.Email) &&
+                    s.Department != null &&
+                    s.Department.Trim().ToLower() == targetDept &&
+                    (
+                        ((string.IsNullOrEmpty(memberSec) || (s.Section != null && NormalizeSection(s.Section) == memberSec)) &&
+                         (string.IsNullOrEmpty(s.Category) || s.Category.Trim().ToLower() == memberCat) &&
+                         (!memberYr.HasValue || memberYr.Value <= 0 || !s.Year.HasValue || s.Year.Value <= 0 || s.Year.Value == memberYr.Value))
+                        || (od.IsDateEdited && involvedSections.Count > 0 && s.Section != null && involvedSections.Contains(NormalizeSection(s.Section)))
+                    )
+                ).ToList();
+
+                if (recipientStaff.Count > 0)
+                {
+                    var ackTime = DateTime.Now.ToString("dd MMM yyyy hh:mm tt");
+                    var yearSec = memberYr.HasValue && !string.IsNullOrWhiteSpace(memberDto?.Section ?? od.Section)
+                        ? $"Year {memberYr} - Section {memberDto?.Section ?? od.Section}"
+                        : (!string.IsNullOrWhiteSpace(od.Section) ? $"Section {od.Section}" : "");
+
+                    foreach (var cs in recipientStaff)
+                    {
+                        _emailQueue.Enqueue(new EmailJob
+                        {
+                            Type = "EventCoordinatorAck",
+                            ToEmail = cs.Email!,
+                            StaffName = cs.Name,
+                            StudentName = od.StudentName ?? "",
+                            RegisterNumber = od.registerNumber ?? "",
+                            Department = od.department ?? "",
+                            YearSection = yearSec,
+                            CompetitionType = od.CompetitionType ?? "",
+                            EventName = od.Event ?? "",
+                            FromDate = od.FromDate ?? "",
+                            ToDate = od.ToDate ?? "",
+                            OdId = od.OdId,
+                            IsGroup = od.IsGroupOd,
+                            GroupName = od.GroupName ?? "",
+                            RegisterNumbers = od.RegisterNumbers ?? "",
+                            CollegeIndustry = od.CollegeIndustry ?? "",
+                            StartTime = od.StartTime,
+                            EndTime = od.EndTime,
+                            EventCoordinatorName = authStaff.Name,
+                            EventCoordinatorStatus = "Member Rejected",
+                            EventCoordinatorActionDate = ackTime,
+                            EventCoordinatorRemarks = (req?.Reason ?? "").Trim(),
+                            MemberName = memberDto?.Name ?? req?.RegisterNumber,
+                            MemberRegisterNumber = req?.RegisterNumber?.Trim(),
+                            IsDateEdited = od.IsDateEdited,
+                            OriginalFromDate = od.OriginalFromDate,
+                            OriginalToDate = od.OriginalToDate,
+                            OriginalStartTime = od.OriginalStartTime,
+                            OriginalEndTime = od.OriginalEndTime
+                        });
+                    }
+                    emailStatus = "queued";
+                }
+            }
+            catch (Exception ex)
+            {
+                emailStatus = "failed";
+                emailDetail = ex.Message;
+            }
+
+            return Ok(new
+            {
+                od.OdId,
+                od.EventCoordinatorStatus,
+                od.EventCoordinatorRejectedRegisterNumbers,
+                od.EventCoordinatorMemberRemarks,
+                od.FromDate,
+                od.ToDate,
+                od.StartTime,
+                od.EndTime,
+                od.NumberOfDays,
+                od.IsDateEdited,
+                od.DateEditedBy,
+                od.OriginalFromDate,
+                od.OriginalToDate,
+                od.OriginalStartTime,
+                od.OriginalEndTime,
+                emailStatus,
+                emailDetail
+            });
+        }
+
+        [Authorize(Roles = "Staff")]
+        [HttpPut("EventCoordinatorUpdateDateTime/{odId}")]
+        public async Task<IActionResult> EventCoordinatorUpdateDateTime(int odId, [FromBody] EventCoordinatorDateTimeRequest? req)
+        {
+            var staffIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (string.IsNullOrEmpty(staffIdClaim) || !int.TryParse(staffIdClaim, out var authStaffId) || authStaffId <= 0)
+                return Unauthorized(new { message = "Invalid or missing staff authentication token." });
+
+            var authStaff = await _staffService.GetStaffAuthInfoAsync(authStaffId);
+            if (authStaff == null || !authStaff.IsActive)
+                return StatusCode(403, new { message = "Your staff account has been deactivated." });
+
+            if (!authStaff.HasEventCoordinatorRole)
+                return StatusCode(403, new { message = "Only an Event Coordinator can update competition OD dates/times." });
+
+            var res = await _odService.UpdateEventCoordinatorDateTimeAsync(
+                odId,
+                authStaffId,
+                req?.FromDate ?? "",
+                req?.ToDate ?? req?.FromDate ?? "",
+                req?.StartTime,
+                req?.EndTime);
+
+            if (!res.Success || res.Od == null)
+                return StatusCode(res.StatusCode, new { message = res.Error ?? "Failed to update OD date/time." });
+
+            var od = res.Od;
+            string emailStatus = "not_applicable";
+            try
+            {
+                var involvedSections = await _odService.GetInvolvedSectionsAsync(od);
+                var targetDept = (od.department ?? "").Trim().ToLower();
+                var normalizedInvolved = involvedSections.Select(NormalizeSection).Where(s => !string.IsNullOrEmpty(s)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var allStaff = await _staffService.GetAllStaffSummaryAsync();
+                var recipientStaff = allStaff.Where(s =>
+                    s.IsActive && s.HasClassCoordinatorRole && !string.IsNullOrEmpty(s.Email) &&
+                    s.Department != null && s.Department.Trim().ToLower() == targetDept &&
+                    (normalizedInvolved.Count == 0 || (s.Section != null && normalizedInvolved.Contains(NormalizeSection(s.Section))))
+                ).ToList();
+
+                if (recipientStaff.Count > 0)
+                {
+                    var ackTime = DateTime.Now.ToString("dd MMM yyyy hh:mm tt");
+                    foreach (var cs in recipientStaff)
+                    {
+                        _emailQueue.Enqueue(new EmailJob
+                        {
+                            Type = "EventCoordinatorAck",
+                            ToEmail = cs.Email!,
+                            StaffName = cs.Name,
+                            StudentName = od.StudentName ?? "",
+                            RegisterNumber = od.registerNumber ?? "",
+                            Department = od.department ?? "",
+                            CompetitionType = od.CompetitionType ?? "",
+                            EventName = od.Event ?? "",
+                            FromDate = od.FromDate ?? "",
+                            ToDate = od.ToDate ?? "",
+                            OdId = od.OdId,
+                            IsGroup = od.IsGroupOd,
+                            GroupName = od.GroupName ?? "",
+                            RegisterNumbers = od.RegisterNumbers ?? "",
+                            CollegeIndustry = od.CollegeIndustry ?? "",
+                            StartTime = od.StartTime,
+                            EndTime = od.EndTime,
+                            EventCoordinatorName = authStaff.Name,
+                            EventCoordinatorStatus = od.EventCoordinatorStatus ?? "Approved",
+                            EventCoordinatorActionDate = ackTime,
+                            EventCoordinatorRemarks = "Event Coordinator updated OD date/time",
+                            IsDateEdited = od.IsDateEdited,
+                            OriginalFromDate = od.OriginalFromDate,
+                            OriginalToDate = od.OriginalToDate,
+                            OriginalStartTime = od.OriginalStartTime,
+                            OriginalEndTime = od.OriginalEndTime
+                        });
+                    }
+                    emailStatus = "queued";
+                }
+            }
+            catch { emailStatus = "failed"; }
+
+            return Ok(new
+            {
+                od.OdId,
+                od.FromDate,
+                od.ToDate,
+                od.StartTime,
+                od.EndTime,
+                od.NumberOfDays,
+                od.IsDateEdited,
+                od.DateEditedBy,
+                od.OriginalFromDate,
+                od.OriginalToDate,
+                od.OriginalStartTime,
+                od.OriginalEndTime,
+                emailStatus
             });
         }
 

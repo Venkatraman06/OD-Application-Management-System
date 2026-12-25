@@ -289,7 +289,7 @@
                         <div class="list-card-header">
                             <h2>All Staff <span class="page-total-badge" id="staffPageTotal"></span></h2>
                             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                                <input type="text" class="admin-search" id="staffSearch" placeholder="Search name / roll no. / email..." style="min-width:180px;">
+                                <input type="text" class="admin-search" id="staffSearch" placeholder="Search name / employee no. / email..." style="min-width:180px;">
                                 <select id="staffCategoryFilter" class="admin-search" style="min-width:100px;cursor:pointer;" title="Filter by Category">
                                     <option value="">All Categories</option>
                                     <option value="UG">UG</option>
@@ -315,7 +315,7 @@
                             <table class="admin-table">
                                 <thead>
                                     <tr>
-                                        <th>Name</th><th>Roll No.</th><th>Role</th><th>Category</th><th>Dept</th><th>Sec</th><th>Year</th><th>Email</th><th>Status</th><th></th>
+                                        <th>Name</th><th>Employee No.</th><th>Role</th><th>Category</th><th>Dept</th><th>Sec</th><th>Year</th><th>Email</th><th>Status</th><th></th>
                                     </tr>
                                 </thead>
                                 <tbody id="staffTableBody">
@@ -332,7 +332,7 @@
                         <div class="list-card-header">
                             <h2>All HODs <span class="page-total-badge" id="hodsPageTotal"></span></h2>
                             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                                <input type="text" class="admin-search" id="hodSearch" placeholder="Search name / roll no. / email..." style="min-width:180px;">
+                                <input type="text" class="admin-search" id="hodSearch" placeholder="Search name / employee no. / email..." style="min-width:180px;">
                                 <select id="hodCategoryFilter" class="admin-search" style="min-width:100px;cursor:pointer;" title="Filter by Category">
                                     <option value="">All Categories</option>
                                     <option value="UG">UG</option>
@@ -351,7 +351,7 @@
                             <table class="admin-table">
                                 <thead>
                                     <tr>
-                                        <th>Name</th><th>Roll No.</th><th>Category</th><th>Dept</th><th>Email</th><th>Status</th><th></th>
+                                        <th>Name</th><th>Employee No.</th><th>Category</th><th>Dept</th><th>Email</th><th>Status</th><th></th>
                                     </tr>
                                 </thead>
                                 <tbody id="hodTableBody">
@@ -414,6 +414,10 @@
                         </div>
                         <div style="display:flex;gap:10px;align-items:center;">
                             <input type="text" class="admin-search" id="odRequestsSearch" placeholder="Search student / reg no / event / dept...">
+                            <button type="button" class="btn-danger" id="clearAllOdRequestsBtn" style="display:inline-flex;align-items:center;gap:6px;padding:8px 14px;font-size:0.82rem;white-space:nowrap;">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+                                Clear All
+                            </button>
                             <button class="action-btn icon-btn" id="refreshOdRequestsBtn" title="Refresh" type="button" style="background:rgba(99,102,241,0.15);border:1px solid rgba(99,102,241,0.3);color:#a5b4fc;border-radius:8px;padding:8px;cursor:pointer;display:inline-flex;align-items:center;">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
                             </button>
@@ -511,6 +515,10 @@
                         </div>
                         <div style="display:flex;gap:10px;align-items:center;">
                             <input type="text" class="admin-search" id="certSubmittedSearch" placeholder="Search student / reg no / event / dept...">
+                            <button type="button" class="btn-danger" id="clearAllCertificatesBtn" style="display:inline-flex;align-items:center;gap:6px;padding:8px 14px;font-size:0.82rem;white-space:nowrap;">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+                                Clear All
+                            </button>
                             <button class="action-btn icon-btn" id="refreshCertSubmittedBtn" title="Refresh" type="button" style="background:rgba(99,102,241,0.15);border:1px solid rgba(99,102,241,0.3);color:#a5b4fc;border-radius:8px;padding:8px;cursor:pointer;display:inline-flex;align-items:center;">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
                             </button>
@@ -1041,8 +1049,8 @@
             </div>
             <div class="form-row two-col">
                 <div>
-                    <label>Roll / Staff Number</label>
-                    <input type="text" id="staffRollNumber" required placeholder="e.g. STF1023">
+                    <label>Employee Number</label>
+                    <input type="text" id="staffRollNumber" required placeholder="e.g. EMP1023">
                 </div>
                 <div>
                     <label>Category (UG / PG)</label>
@@ -1129,8 +1137,8 @@
             </div>
             <div class="form-row two-col">
                 <div>
-                    <label>Roll / Staff Number</label>
-                    <input type="text" id="hodRollNumber" placeholder="e.g. HOD1001">
+                    <label>Employee Number</label>
+                    <input type="text" id="hodRollNumber" placeholder="e.g. EMP2001">
                 </div>
                 <div>
                     <label>Category (UG / PG)</label>
@@ -1288,6 +1296,22 @@
         <div class="modal-box-actions">
             <button type="button" class="btn-secondary" id="deleteCancelBtn">Cancel</button>
             <button type="button" class="btn-danger" id="deleteConfirmBtn">Delete</button>
+        </div>
+    </div>
+</div>
+
+<!-- Bulk Clear All Confirmation Modal -->
+<div class="modal-overlay" id="bulkClearConfirmOverlay">
+    <div class="modal-box" style="max-width:460px;text-align:left;">
+        <h3 id="bulkClearTitle" style="color:#f87171;">Clear All Records?</h3>
+        <p id="bulkClearDesc" style="margin:8px 0 12px;line-height:1.5;">This action permanently removes all selected records and cannot be undone.</p>
+        <div class="form-row" style="margin-bottom:14px;">
+            <label for="bulkClearPhraseInput" id="bulkClearPhraseLabel" style="font-size:0.82rem;font-weight:600;display:block;margin-bottom:6px;">Type the confirmation phrase to proceed:</label>
+            <input type="text" id="bulkClearPhraseInput" autocomplete="off" style="width:100%;box-sizing:border-box;">
+        </div>
+        <div class="modal-box-actions">
+            <button type="button" class="btn-secondary" id="bulkClearCancelBtn">Cancel</button>
+            <button type="button" class="btn-danger" id="bulkClearConfirmBtn" disabled>Confirm Clear All</button>
         </div>
     </div>
 </div>

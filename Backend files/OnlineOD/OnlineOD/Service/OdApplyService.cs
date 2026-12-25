@@ -45,10 +45,11 @@ namespace OnlineOD.Service
         //   Section of whichever student originally created the group. This
         //   is what makes a mixed Section-A + Section-B group visible to
         //   BOTH class staffs instead of only the applicant's own staff.
-        public async Task<List<OdApply>> GetByDepartmentAsync(string department, string? section = null, int? year = null)
+        public async Task<List<OdApply>> GetByDepartmentAsync(string department, string? section = null, int? year = null, string? category = null)
         {
             var targetDept = (department ?? "").Trim().ToLower();
             var targetSection = (section ?? "").Trim().ToLower();
+            var targetCat = (category ?? "").Trim().ToLower();
 
             var ods = await _context.OdApplies
                 .AsNoTracking()
@@ -64,6 +65,7 @@ namespace OnlineOD.Service
                     s.StudentId,
                     RegisterNumber = (s.RegisterNumber ?? "").Trim().ToLower(),
                     Section = (s.Section ?? "").Trim().ToLower(),
+                    Category = (s.Category ?? "UG").Trim().ToLower(),
                     s.Year
                 })
                 .ToListAsync();
@@ -71,7 +73,8 @@ namespace OnlineOD.Service
             var matchingStudentIds = classStudents
                 .Where(s =>
                     (string.IsNullOrEmpty(targetSection) || s.Section == targetSection) &&
-                    (!year.HasValue || year.Value <= 0 || s.Year == year.Value))
+                    (!year.HasValue || year.Value <= 0 || s.Year == year.Value) &&
+                    (string.IsNullOrEmpty(targetCat) || targetCat == "all" || s.Category == targetCat))
                 .Select(s => s.StudentId)
                 .ToHashSet();
 
@@ -79,6 +82,7 @@ namespace OnlineOD.Service
                 .Where(s =>
                     (string.IsNullOrEmpty(targetSection) || s.Section == targetSection) &&
                     (!year.HasValue || year.Value <= 0 || s.Year == year.Value) &&
+                    (string.IsNullOrEmpty(targetCat) || targetCat == "all" || s.Category == targetCat) &&
                     !string.IsNullOrEmpty(s.RegisterNumber))
                 .Select(s => s.RegisterNumber)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -97,7 +101,8 @@ namespace OnlineOD.Service
                     if (matchingStudentIds.Contains(o.StudentId)) return true;
                     var reg = (o.registerNumber ?? "").Trim().ToLower();
                     if (!string.IsNullOrEmpty(reg) && matchingRegs.Contains(reg)) return true;
-                    if ((!year.HasValue || year.Value <= 0) &&
+                    if (string.IsNullOrEmpty(targetCat) &&
+                        (!year.HasValue || year.Value <= 0) &&
                         (string.IsNullOrEmpty(targetSection) || (o.Section ?? "").Trim().ToLower() == targetSection))
                         return !allRegToYear.ContainsKey(reg); // fallback only if student row missing
                     return false;
@@ -737,7 +742,8 @@ namespace OnlineOD.Service
             int? studentYear = null,
             int? semester = null,
             string? section = null,
-            string? eventName = null)
+            string? eventName = null,
+            string? category = null)
         {
             var staff = await _context.Staffs
                 .AsNoTracking()
@@ -783,8 +789,10 @@ namespace OnlineOD.Service
             var acRange = TryParseAcademicYearRange(academicYear);
             var cleanSec = (section ?? "").Trim().ToLower();
             var cleanEvent = (eventName ?? "").Trim().ToLower();
+            var cleanCat = (category ?? "").Trim().ToLower();
             if (cleanSec == "all") cleanSec = "";
             if (cleanEvent == "all") cleanEvent = "";
+            if (cleanCat == "all") cleanCat = "";
 
             var baseQuery = _context.OdApplies
                 .AsNoTracking()
@@ -809,20 +817,30 @@ namespace OnlineOD.Service
             }
 
             var availableStudyYears = deptStudents
-                .Where(s => s.Year > 0)
+                .Where(s => s.Year > 0 && (string.IsNullOrEmpty(cleanCat) || (s.Category ?? "UG").Trim().ToLower() == cleanCat))
                 .Select(s => s.Year)
-                .Union(academicSemesters.Where(a => a.Year > 0).Select(a => a.Year))
+                .Union(academicSemesters.Where(a => a.Year > 0 && (string.IsNullOrEmpty(cleanCat) || (a.Category ?? "UG").Trim().ToLower() == cleanCat)).Select(a => a.Year))
                 .Distinct().OrderBy(y => y).ToList();
 
+            var availableCategories = deptStudents
+                .Select(s => (s.Category ?? "UG").Trim().ToUpper())
+                .Where(c => !string.IsNullOrEmpty(c))
+                .Distinct().OrderBy(c => c).ToList();
+
             var availableSemesters = deptStudents
-                .Where(s => s.semester > 0 && (!studentYear.HasValue || studentYear.Value <= 0 || s.Year == studentYear.Value))
+                .Where(s => s.semester > 0
+                    && (!studentYear.HasValue || studentYear.Value <= 0 || s.Year == studentYear.Value)
+                    && (string.IsNullOrEmpty(cleanCat) || (s.Category ?? "UG").Trim().ToLower() == cleanCat))
                 .Select(s => s.semester)
                 .Union(academicSemesters
-                    .Where(a => a.Semester > 0 && (!studentYear.HasValue || studentYear.Value <= 0 || a.Year == studentYear.Value))
+                    .Where(a => a.Semester > 0
+                        && (!studentYear.HasValue || studentYear.Value <= 0 || a.Year == studentYear.Value)
+                        && (string.IsNullOrEmpty(cleanCat) || (a.Category ?? "UG").Trim().ToLower() == cleanCat))
                     .Select(a => a.Semester))
                 .Distinct().OrderBy(sem => sem).ToList();
 
             var availableSections = deptStudents
+                .Where(s => (string.IsNullOrEmpty(cleanCat) || (s.Category ?? "UG").Trim().ToLower() == cleanCat))
                 .Select(s => (s.Section ?? "").Trim().ToUpper())
                 .Union(metaRows.Select(r => (r.Section ?? "").Trim().ToUpper()))
                 .Where(s => !string.IsNullOrEmpty(s))
@@ -850,15 +868,17 @@ namespace OnlineOD.Service
             {
                 odQuery = odQuery.Where(o => o.Event != null && o.Event.Trim().ToLower().Contains(cleanEvent));
             }
-            if ((studentYear.HasValue && studentYear.Value > 0) || !string.IsNullOrEmpty(cleanSec))
+            if ((studentYear.HasValue && studentYear.Value > 0) || !string.IsNullOrEmpty(cleanSec) || !string.IsNullOrEmpty(cleanCat))
             {
                 var stuPreIds = deptStudents
                     .Where(s => (!studentYear.HasValue || studentYear.Value <= 0 || s.Year == studentYear.Value)
-                             && (string.IsNullOrEmpty(cleanSec) || (s.Section ?? "").Trim().ToLower() == cleanSec))
+                             && (string.IsNullOrEmpty(cleanSec) || (s.Section ?? "").Trim().ToLower() == cleanSec)
+                             && (string.IsNullOrEmpty(cleanCat) || (s.Category ?? "UG").Trim().ToLower() == cleanCat))
                     .Select(s => s.StudentId).ToList();
                 var stuPreRegs = deptStudents
                     .Where(s => (!studentYear.HasValue || studentYear.Value <= 0 || s.Year == studentYear.Value)
                              && (string.IsNullOrEmpty(cleanSec) || (s.Section ?? "").Trim().ToLower() == cleanSec)
+                             && (string.IsNullOrEmpty(cleanCat) || (s.Category ?? "UG").Trim().ToLower() == cleanCat)
                              && !string.IsNullOrWhiteSpace(s.RegisterNumber))
                     .Select(s => s.RegisterNumber!.Trim().ToLower()).ToList();
 
@@ -902,6 +922,7 @@ namespace OnlineOD.Service
                 bool MemberMatches(int yr, string? sec, int stuSem, string? cat)
                 {
                     if (studentYear.HasValue && studentYear.Value > 0 && yr != studentYear.Value) return false;
+                    if (!string.IsNullOrEmpty(cleanCat) && (cat ?? "UG").Trim().ToLower() != cleanCat) return false;
                     if (!string.IsNullOrEmpty(cleanSec) && (sec ?? "").Trim().ToLower() != cleanSec) return false;
                     if (hasSemFilter)
                     {
@@ -914,7 +935,7 @@ namespace OnlineOD.Service
                 if (applicant != null && MemberMatches(applicant.Year, applicant.Section ?? o.Section, applicant.semester, applicant.Category))
                     return true;
 
-                if (applicant == null && (!studentYear.HasValue || studentYear.Value <= 0) && !hasSemFilter)
+                if (applicant == null && (!studentYear.HasValue || studentYear.Value <= 0) && string.IsNullOrEmpty(cleanCat) && !hasSemFilter)
                 {
                     if (string.IsNullOrEmpty(cleanSec) || (o.Section ?? "").Trim().ToLower() == cleanSec)
                         return true;
@@ -946,10 +967,26 @@ namespace OnlineOD.Service
                 string.Equals(o.FacultyStatus, "Rejected", StringComparison.OrdinalIgnoreCase));
             int pendingOds = filteredOds.Count - approvedOds - rejectedOds;
 
-            int ecPending = filteredOds.Count(o => string.Equals(o.EventCoordinatorStatus, "Pending", StringComparison.OrdinalIgnoreCase));
+            int ecNoAction = filteredOds.Count(o =>
+                string.Equals(o.EventCoordinatorStatus, "Pending", StringComparison.OrdinalIgnoreCase) &&
+                (IsOdOngoing(o.FromDate, o.ToDate) || !string.Equals(o.FacultyStatus, "Pending", StringComparison.OrdinalIgnoreCase)));
+            int ecPending = filteredOds.Count(o =>
+                string.Equals(o.EventCoordinatorStatus, "Pending", StringComparison.OrdinalIgnoreCase) &&
+                !IsOdOngoing(o.FromDate, o.ToDate) &&
+                string.Equals(o.FacultyStatus, "Pending", StringComparison.OrdinalIgnoreCase));
             int ecApproved = filteredOds.Count(o => string.Equals(o.EventCoordinatorStatus, "Approved", StringComparison.OrdinalIgnoreCase));
             int ecRejected = filteredOds.Count(o => string.Equals(o.EventCoordinatorStatus, "Rejected", StringComparison.OrdinalIgnoreCase));
             int staffOverrides = filteredOds.Count(o => o.StaffOverrideUsed);
+            int soloOdCount = filteredOds.Count(o => !o.IsGroupOd);
+            int groupOdCount = filteredOds.Count(o => o.IsGroupOd);
+
+            var ecMonthlyTrend = filteredOds
+                .Select(o => DateTime.TryParse(o.FromDate, out var fd) ? fd : o.AppliedDate)
+                .Where(dt => dt != default)
+                .GroupBy(dt => $"{dt.Year:D4}-{dt.Month:D2}")
+                .OrderBy(g => g.Key)
+                .Select(g => new AnalyticsMonthTrendDto { MonthKey = g.Key, Count = g.Count() })
+                .ToList();
 
             int participated = 0, first = 0, second = 0, third = 0, other = 0;
             var certStudents = new List<AnalyticsStudentEntryDto>();
@@ -1055,6 +1092,10 @@ namespace OnlineOD.Service
                 ApprovedOds = approvedOds,
                 RejectedOds = rejectedOds,
                 PendingOds = pendingOds,
+                NoActionOds = ecNoAction,
+                SoloOdCount = soloOdCount,
+                GroupOdCount = groupOdCount,
+                MonthlyTrend = ecMonthlyTrend,
                 EcPendingCount = ecPending,
                 EcApprovedCount = ecApproved,
                 EcRejectedCount = ecRejected,
@@ -1076,6 +1117,7 @@ namespace OnlineOD.Service
                 AvailableStudyYears = availableStudyYears,
                 AvailableSemesters = availableSemesters,
                 AvailableSections = availableSections,
+                AvailableCategories = availableCategories,
                 AvailableEvents = availableEvents
             };
         }
@@ -1363,6 +1405,313 @@ namespace OnlineOD.Service
             });
         }
 
+        public async Task<EventCoordinatorAckResult> RejectMemberByEventCoordinatorAsync(
+            int odId,
+            int coordinatorStaffId,
+            string registerNumber,
+            string reason,
+            string? fromDate = null,
+            string? toDate = null,
+            string? startTime = null,
+            string? endTime = null)
+        {
+            var cleanReg = (registerNumber ?? "").Trim();
+            var cleanReason = (reason ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(cleanReg))
+                return new EventCoordinatorAckResult { Success = false, StatusCode = 400, Error = "Member register number is required." };
+            if (string.IsNullOrWhiteSpace(cleanReason))
+                return new EventCoordinatorAckResult { Success = false, StatusCode = 400, Error = "Rejection reason is required." };
+
+            var strategy = _context.Database.CreateExecutionStrategy();
+            return await strategy.ExecuteAsync(async () =>
+            {
+                using var tx = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+
+                var staff = await _context.Staffs
+                    .AsNoTracking()
+                    .Where(s => s.StaffId == coordinatorStaffId)
+                    .Select(s => new Staff
+                    {
+                        StaffId = s.StaffId,
+                        Name = s.Name,
+                        Department = s.Department,
+                        StaffRole = s.StaffRole,
+                        CompetitionTypeId = s.CompetitionTypeId,
+                        IsActive = s.IsActive
+                    })
+                    .FirstOrDefaultAsync();
+                if (staff == null || !staff.IsActive || !staff.HasEventCoordinatorRole || !staff.CompetitionTypeId.HasValue)
+                {
+                    await tx.RollbackAsync();
+                    return new EventCoordinatorAckResult { Success = false, StatusCode = 403, Error = "Only an active Event Coordinator can reject group members on competition ODs." };
+                }
+
+                var od = await _context.OdApplies.FindAsync(odId);
+                if (od == null)
+                {
+                    await tx.RollbackAsync();
+                    return new EventCoordinatorAckResult { Success = false, StatusCode = 404, Error = "OD application not found." };
+                }
+
+                if (!od.RequiresEventCoordinatorAck
+                    || od.CompetitionTypeId != staff.CompetitionTypeId.Value
+                    || !string.Equals((od.department ?? "").Trim(), (staff.Department ?? "").Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    await tx.RollbackAsync();
+                    return new EventCoordinatorAckResult { Success = false, StatusCode = 403, Error = "This OD application does not belong to your department or competition type." };
+                }
+
+                if (string.Equals(od.EventCoordinatorStatus, "Not Assigned", StringComparison.OrdinalIgnoreCase))
+                {
+                    await tx.RollbackAsync();
+                    return new EventCoordinatorAckResult { Success = false, StatusCode = 400, Error = "No Event Coordinator is assigned to this OD application." };
+                }
+
+                if (!od.IsGroupOd)
+                {
+                    await tx.RollbackAsync();
+                    return new EventCoordinatorAckResult { Success = false, StatusCode = 400, Error = "Individual member rejection applies only to Group OD applications." };
+                }
+
+                if (string.Equals(od.HodStatus, "Approved", StringComparison.OrdinalIgnoreCase))
+                {
+                    await tx.RollbackAsync();
+                    return new EventCoordinatorAckResult { Success = false, StatusCode = 409, Error = "This OD has already received final HOD approval." };
+                }
+
+                var allMembers = ParseList(od.RegisterNumbers);
+                if (!string.IsNullOrWhiteSpace(od.registerNumber) && !allMembers.Any(m => m.Equals(od.registerNumber.Trim(), StringComparison.OrdinalIgnoreCase)))
+                {
+                    allMembers.Insert(0, od.registerNumber.Trim());
+                }
+
+                var matchedMember = allMembers.FirstOrDefault(m => m.Equals(cleanReg, StringComparison.OrdinalIgnoreCase));
+                if (matchedMember == null)
+                {
+                    await tx.RollbackAsync();
+                    return new EventCoordinatorAckResult { Success = false, StatusCode = 404, Error = $"Register number '{cleanReg}' is not part of this Group OD." };
+                }
+
+                var origFrom = od.FromDate;
+                var origTo = od.ToDate;
+                var origStart = od.StartTime;
+                var origEnd = od.EndTime;
+
+                bool hasDateUpdate = !string.IsNullOrWhiteSpace(fromDate) || !string.IsNullOrWhiteSpace(toDate)
+                                     || !string.IsNullOrWhiteSpace(startTime) || !string.IsNullOrWhiteSpace(endTime);
+                if (hasDateUpdate)
+                {
+                    var newFrom = !string.IsNullOrWhiteSpace(fromDate) ? fromDate.Trim() : (od.FromDate ?? "");
+                    var newTo = !string.IsNullOrWhiteSpace(toDate) ? toDate.Trim() : newFrom;
+
+                    if (!DateTime.TryParse(newFrom, out var dtFrom) || !DateTime.TryParse(newTo, out var dtTo))
+                    {
+                        await tx.RollbackAsync();
+                        return new EventCoordinatorAckResult { Success = false, StatusCode = 400, Error = "Invalid OD date format." };
+                    }
+                    if (dtTo.Date < dtFrom.Date)
+                    {
+                        await tx.RollbackAsync();
+                        return new EventCoordinatorAckResult { Success = false, StatusCode = 400, Error = "To Date must be on or after From Date." };
+                    }
+
+                    var newStart = !string.IsNullOrWhiteSpace(startTime) ? startTime.Trim() : od.StartTime;
+                    var newEnd = !string.IsNullOrWhiteSpace(endTime) ? endTime.Trim() : od.EndTime;
+
+                    if (!string.IsNullOrWhiteSpace(newStart) || !string.IsNullOrWhiteSpace(newEnd))
+                    {
+                        if (string.IsNullOrWhiteSpace(newStart) || string.IsNullOrWhiteSpace(newEnd)
+                            || !TimeSpan.TryParse(newStart, out var tsStart)
+                            || !TimeSpan.TryParse(newEnd, out var tsEnd)
+                            || tsEnd <= tsStart)
+                        {
+                            await tx.RollbackAsync();
+                            return new EventCoordinatorAckResult { Success = false, StatusCode = 400, Error = "Invalid time range: Start Time and End Time must both be valid and End Time must be later than Start Time." };
+                        }
+                    }
+
+                    if (!od.IsDateEdited)
+                    {
+                        od.OriginalFromDate = od.FromDate;
+                        od.OriginalToDate = od.ToDate;
+                        od.OriginalStartTime = od.StartTime;
+                        od.OriginalEndTime = od.EndTime;
+                    }
+
+                    bool changed = !string.Equals(od.FromDate, newFrom, StringComparison.OrdinalIgnoreCase)
+                        || !string.Equals(od.ToDate, newTo, StringComparison.OrdinalIgnoreCase)
+                        || !string.Equals(od.StartTime ?? "", newStart ?? "", StringComparison.OrdinalIgnoreCase)
+                        || !string.Equals(od.EndTime ?? "", newEnd ?? "", StringComparison.OrdinalIgnoreCase);
+
+                    if (changed)
+                    {
+                        od.IsDateEdited = true;
+                        od.DateEditedBy = $"Event Coordinator ({staff.Name})";
+                        od.FromDate = newFrom;
+                        od.ToDate = newTo;
+                        od.StartTime = newStart;
+                        od.EndTime = newEnd;
+                        int days = WorkingDaysCalendar.CountWorkingDays(newFrom, newTo);
+                        if (days <= 0) days = Math.Max(1, (int)(dtTo.Date - dtFrom.Date).TotalDays + 1);
+                        od.NumberOfDays = days;
+                    }
+                }
+
+                var ecRejected = ParseList(od.EventCoordinatorRejectedRegisterNumbers);
+                if (!ecRejected.Any(r => r.Equals(matchedMember, StringComparison.OrdinalIgnoreCase)))
+                {
+                    ecRejected.Add(matchedMember);
+                }
+                od.EventCoordinatorRejectedRegisterNumbers = JoinList(ecRejected);
+
+                // Persist per-member audit trail in EventCoordinatorMemberRemarks JSON map
+                Dictionary<string, Dictionary<string, object?>> memberAudit;
+                try
+                {
+                    memberAudit = string.IsNullOrWhiteSpace(od.EventCoordinatorMemberRemarks)
+                        ? new Dictionary<string, Dictionary<string, object?>>(StringComparer.OrdinalIgnoreCase)
+                        : System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, object?>>>(od.EventCoordinatorMemberRemarks)
+                          ?? new Dictionary<string, Dictionary<string, object?>>(StringComparer.OrdinalIgnoreCase);
+                }
+                catch
+                {
+                    memberAudit = new Dictionary<string, Dictionary<string, object?>>(StringComparer.OrdinalIgnoreCase);
+                }
+
+                memberAudit[matchedMember.ToUpperInvariant()] = new Dictionary<string, object?>
+                {
+                    ["registerNumber"] = matchedMember,
+                    ["status"] = "Rejected",
+                    ["reason"] = cleanReason,
+                    ["coordinatorId"] = staff.StaffId,
+                    ["coordinatorName"] = staff.Name,
+                    ["actionDate"] = DateTime.UtcNow.ToString("o"),
+                    ["originalFromDate"] = origFrom,
+                    ["originalToDate"] = origTo,
+                    ["originalStartTime"] = origStart,
+                    ["originalEndTime"] = origEnd,
+                    ["updatedFromDate"] = od.FromDate,
+                    ["updatedToDate"] = od.ToDate,
+                    ["updatedStartTime"] = od.StartTime,
+                    ["updatedEndTime"] = od.EndTime
+                };
+                od.EventCoordinatorMemberRemarks = System.Text.Json.JsonSerializer.Serialize(memberAudit);
+
+                // Only reject the overall EventCoordinatorStatus if EVERY group member was rejected
+                if (allMembers.Count > 0 && ecRejected.Count >= allMembers.Count)
+                {
+                    od.EventCoordinatorStatus = "Rejected";
+                    od.EventCoordinatorId = staff.StaffId;
+                    od.EventCoordinatorName = staff.Name;
+                    od.EventCoordinatorActionDate = DateTime.UtcNow;
+                    od.EventCoordinatorRemarks = cleanReason;
+                }
+
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+
+                return new EventCoordinatorAckResult { Success = true, StatusCode = 200, Od = od };
+            });
+        }
+
+        public async Task<EventCoordinatorAckResult> UpdateEventCoordinatorDateTimeAsync(
+            int odId,
+            int coordinatorStaffId,
+            string fromDate,
+            string toDate,
+            string? startTime = null,
+            string? endTime = null)
+        {
+            var newFrom = (fromDate ?? "").Trim();
+            var newTo = string.IsNullOrWhiteSpace(toDate) ? newFrom : toDate.Trim();
+            if (!DateTime.TryParse(newFrom, out var dtFrom) || !DateTime.TryParse(newTo, out var dtTo))
+                return new EventCoordinatorAckResult { Success = false, StatusCode = 400, Error = "Valid From Date and To Date are required." };
+            if (dtTo.Date < dtFrom.Date)
+                return new EventCoordinatorAckResult { Success = false, StatusCode = 400, Error = "To Date must be on or after From Date." };
+
+            var newStart = string.IsNullOrWhiteSpace(startTime) ? null : startTime.Trim();
+            var newEnd = string.IsNullOrWhiteSpace(endTime) ? null : endTime.Trim();
+            if (!string.IsNullOrWhiteSpace(newStart) || !string.IsNullOrWhiteSpace(newEnd))
+            {
+                if (string.IsNullOrWhiteSpace(newStart) || string.IsNullOrWhiteSpace(newEnd)
+                    || !TimeSpan.TryParse(newStart, out var tsStart)
+                    || !TimeSpan.TryParse(newEnd, out var tsEnd)
+                    || tsEnd <= tsStart)
+                {
+                    return new EventCoordinatorAckResult { Success = false, StatusCode = 400, Error = "Invalid time range: End Time must be later than Start Time." };
+                }
+            }
+
+            var strategy = _context.Database.CreateExecutionStrategy();
+            return await strategy.ExecuteAsync(async () =>
+            {
+                using var tx = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+
+                var staff = await _context.Staffs
+                    .AsNoTracking()
+                    .Where(s => s.StaffId == coordinatorStaffId)
+                    .Select(s => new Staff
+                    {
+                        StaffId = s.StaffId,
+                        Name = s.Name,
+                        Department = s.Department,
+                        StaffRole = s.StaffRole,
+                        CompetitionTypeId = s.CompetitionTypeId,
+                        IsActive = s.IsActive
+                    })
+                    .FirstOrDefaultAsync();
+                if (staff == null || !staff.IsActive || !staff.HasEventCoordinatorRole || !staff.CompetitionTypeId.HasValue)
+                {
+                    await tx.RollbackAsync();
+                    return new EventCoordinatorAckResult { Success = false, StatusCode = 403, Error = "Only an active Event Coordinator can update competition OD dates/times." };
+                }
+
+                var od = await _context.OdApplies.FindAsync(odId);
+                if (od == null)
+                {
+                    await tx.RollbackAsync();
+                    return new EventCoordinatorAckResult { Success = false, StatusCode = 404, Error = "OD application not found." };
+                }
+
+                if (!od.RequiresEventCoordinatorAck
+                    || od.CompetitionTypeId != staff.CompetitionTypeId.Value
+                    || !string.Equals((od.department ?? "").Trim(), (staff.Department ?? "").Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    await tx.RollbackAsync();
+                    return new EventCoordinatorAckResult { Success = false, StatusCode = 403, Error = "This OD application does not belong to your department or competition type." };
+                }
+
+                if (string.Equals(od.HodStatus, "Approved", StringComparison.OrdinalIgnoreCase))
+                {
+                    await tx.RollbackAsync();
+                    return new EventCoordinatorAckResult { Success = false, StatusCode = 409, Error = "Cannot edit dates/time after final HOD approval." };
+                }
+
+                if (!od.IsDateEdited)
+                {
+                    od.OriginalFromDate = od.FromDate;
+                    od.OriginalToDate = od.ToDate;
+                    od.OriginalStartTime = od.StartTime;
+                    od.OriginalEndTime = od.EndTime;
+                }
+
+                od.IsDateEdited = true;
+                od.DateEditedBy = $"Event Coordinator ({staff.Name})";
+                od.FromDate = newFrom;
+                od.ToDate = newTo;
+                od.StartTime = newStart;
+                od.EndTime = newEnd;
+                int days = WorkingDaysCalendar.CountWorkingDays(newFrom, newTo);
+                if (days <= 0) days = Math.Max(1, (int)(dtTo.Date - dtFrom.Date).TotalDays + 1);
+                od.NumberOfDays = days;
+
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+
+                return new EventCoordinatorAckResult { Success = true, StatusCode = 200, Od = od };
+            });
+        }
+
         // Section-aware faculty decision. A group OD can include students
         // from multiple class sections (e.g. Section A + Section B) — each
         // section's staff can only decide on the members from THEIR OWN
@@ -1406,6 +1755,7 @@ namespace OnlineOD.Service
                         Department = s.Department,
                         Section = s.Section,
                         Year = s.Year,
+                        Category = s.Category,
                         StaffRole = s.StaffRole,
                         IsActive = s.IsActive
                     })
@@ -1419,6 +1769,40 @@ namespace OnlineOD.Service
                 if (od.RequiresEventCoordinatorAck)
                 {
                     var ecStatus = (od.EventCoordinatorStatus ?? "").Trim();
+                    var ecRejectedMembers = ParseList(od.EventCoordinatorRejectedRegisterNumbers)
+                        .Select(r => r.ToLower())
+                        .ToHashSet();
+
+                    bool myMembersAllEcRejected = false;
+                    if (od.IsGroupOd && ecRejectedMembers.Count > 0 && staff != null)
+                    {
+                        var stDept = (staff.Department ?? "").Trim().ToLower();
+                        var stSec = (staff.Section ?? "").Trim().ToLower();
+                        var stCat = (staff.Category ?? "UG").Trim().ToLower();
+                        var stYr = staff.Year ?? 0;
+                        var grpRegs = ParseList(od.RegisterNumbers);
+                        var grpRegsLower = grpRegs.Select(r => r.ToLower()).ToList();
+                        var grpRows = grpRegsLower.Count == 0
+                            ? new Dictionary<string, (string Dept, string Sec, int Yr, string Cat)>()
+                            : (await _context.Students.AsNoTracking()
+                                .Where(s => grpRegsLower.Contains(s.RegisterNumber.ToLower()))
+                                .Select(s => new { Key = s.RegisterNumber.ToLower(), s.Department, s.Section, s.Year, s.Category })
+                                .ToListAsync())
+                                .GroupBy(s => s.Key)
+                                .ToDictionary(g => g.Key, g => (
+                                    Dept: (g.First().Department ?? "").Trim().ToLower(),
+                                    Sec: (g.First().Section ?? "").Trim().ToLower(),
+                                    Yr: g.First().Year,
+                                    Cat: (g.First().Category ?? "UG").Trim().ToLower()));
+                        var staffMembers = grpRegs.Where(r =>
+                            grpRows.TryGetValue(r.ToLower(), out var info) &&
+                            (string.IsNullOrEmpty(stDept) || info.Dept == stDept) &&
+                            (string.IsNullOrEmpty(stSec) || info.Sec == stSec) &&
+                            (stYr <= 0 || info.Yr == stYr) &&
+                            info.Cat == stCat).ToList();
+                        myMembersAllEcRejected = staffMembers.Count > 0 && staffMembers.All(m => ecRejectedMembers.Contains(m.ToLower()));
+                    }
+
                     if (ecStatus.Equals("Pending", StringComparison.OrdinalIgnoreCase))
                     {
                         if (!overrideAck)
@@ -1441,7 +1825,7 @@ namespace OnlineOD.Service
                             ? "Forwarded to HOD while Event Coordinator acknowledgement was Pending"
                             : overrideReason.Trim();
                     }
-                    else if (ecStatus.Equals("Rejected", StringComparison.OrdinalIgnoreCase)
+                    else if ((ecStatus.Equals("Rejected", StringComparison.OrdinalIgnoreCase) || myMembersAllEcRejected)
                         && status.Equals("Approved", StringComparison.OrdinalIgnoreCase))
                     {
                         if (!overrideAck)
@@ -1452,7 +1836,9 @@ namespace OnlineOD.Service
                                 Od = od,
                                 RequiresOverride = true,
                                 EventCoordinatorStatus = "Rejected",
-                                Message = "Event Coordinator rejected the acknowledgement for this OD application."
+                                Message = myMembersAllEcRejected
+                                    ? "Event Coordinator rejected the member(s) from your class on this Group OD."
+                                    : "Event Coordinator rejected the acknowledgement for this OD application."
                             };
                         }
 
@@ -1473,19 +1859,36 @@ namespace OnlineOD.Service
                 }
                 else
                 {
+                    var staffDept = (staff?.Department ?? "").Trim().ToLower();
                     var staffSection = (staff?.Section ?? "").Trim().ToLower();
+                    var staffCat = (staff?.Category ?? "UG").Trim().ToLower();
+                    var staffYear = staff?.Year ?? 0;
 
                     var allMembers = ParseList(od.RegisterNumbers);
                     var memberRegsLower = allMembers.Select(r => r.ToLower()).ToList();
 
-                    var studentSections = memberRegsLower.Count == 0
-                        ? new Dictionary<string, string>()
-                        : await _context.Students
+                    var studentRows = memberRegsLower.Count == 0
+                        ? new Dictionary<string, (string Dept, string Sec, int Yr, string Cat)>()
+                        : (await _context.Students
+                            .AsNoTracking()
                             .Where(s => memberRegsLower.Contains(s.RegisterNumber.ToLower()))
-                            .ToDictionaryAsync(s => s.RegisterNumber.ToLower(), s => (s.Section ?? "").Trim().ToLower());
+                            .Select(s => new { Key = s.RegisterNumber.ToLower(), s.Department, s.Section, s.Year, s.Category })
+                            .ToListAsync())
+                            .GroupBy(s => s.Key)
+                            .ToDictionary(
+                                g => g.Key,
+                                g => (
+                                    Dept: (g.First().Department ?? "").Trim().ToLower(),
+                                    Sec: (g.First().Section ?? "").Trim().ToLower(),
+                                    Yr: g.First().Year,
+                                    Cat: (g.First().Category ?? "UG").Trim().ToLower()));
 
                     var myMembers = allMembers.Where(reg =>
-                        studentSections.TryGetValue(reg.ToLower(), out var sec) && sec == staffSection
+                        studentRows.TryGetValue(reg.ToLower(), out var stuInfo) &&
+                        (string.IsNullOrEmpty(staffDept) || stuInfo.Dept == staffDept) &&
+                        (string.IsNullOrEmpty(staffSection) || stuInfo.Sec == staffSection) &&
+                        (staffYear <= 0 || stuInfo.Yr == staffYear) &&
+                        stuInfo.Cat == staffCat
                     ).ToList();
 
                     if (myMembers.Count == 0)
@@ -1698,10 +2101,11 @@ namespace OnlineOD.Service
                 : await _context.Students
                     .AsNoTracking()
                     .Where(s => studentIds.Contains(s.StudentId))
-                    .Select(s => new { s.StudentId, s.Name, s.RegisterNumber, s.Department, s.Section, s.Year })
+                    .Select(s => new { s.StudentId, s.Name, s.RegisterNumber, s.Department, s.Section, s.Year, s.Category })
                     .ToListAsync();
 
             var studentYears = studentRows.GroupBy(s => s.StudentId).ToDictionary(g => g.Key, g => g.First().Year);
+            var studentCats = studentRows.GroupBy(s => s.StudentId).ToDictionary(g => g.Key, g => g.First().Category ?? "UG");
             var studentByReg = studentRows
                 .Where(s => !string.IsNullOrWhiteSpace(s.RegisterNumber))
                 .GroupBy(s => s.RegisterNumber.Trim().ToLower())
@@ -1713,7 +2117,7 @@ namespace OnlineOD.Service
                 var extraMembers = await _context.Students
                     .AsNoTracking()
                     .Where(s => missingMemberRegs.Contains(s.RegisterNumber.ToLower()))
-                    .Select(s => new { s.StudentId, s.Name, s.RegisterNumber, s.Department, s.Section, s.Year })
+                    .Select(s => new { s.StudentId, s.Name, s.RegisterNumber, s.Department, s.Section, s.Year, s.Category })
                     .ToListAsync();
 
                 foreach (var m in extraMembers)
@@ -1763,7 +2167,8 @@ namespace OnlineOD.Service
                                 Name = ms.Name,
                                 Department = ms.Department,
                                 Section = ms.Section,
-                                Year = ms.Year
+                                Year = ms.Year,
+                                Category = ms.Category ?? "UG"
                             });
                         }
                         else
@@ -1813,6 +2218,8 @@ namespace OnlineOD.Service
                     EventCoordinatorName = od.EventCoordinatorName,
                     EventCoordinatorActionDate = od.EventCoordinatorActionDate,
                     EventCoordinatorRemarks = od.EventCoordinatorRemarks,
+                    EventCoordinatorRejectedRegisterNumbers = od.EventCoordinatorRejectedRegisterNumbers,
+                    EventCoordinatorMemberRemarks = od.EventCoordinatorMemberRemarks,
                     StaffOverrideUsed = od.StaffOverrideUsed,
                     StaffOverrideById = od.StaffOverrideById,
                     StaffOverrideByName = od.StaffOverrideByName,
@@ -1821,6 +2228,7 @@ namespace OnlineOD.Service
                     Reason = od.Reason,
                     CollegeIndustry = od.CollegeIndustry,
                     Year = studentYears.TryGetValue(od.StudentId, out var yr) ? yr : (int?)null,
+                    Category = studentCats.TryGetValue(od.StudentId, out var catVal) ? catVal : "UG",
                     AppliedDate = od.AppliedDate,
                     FacultyStatus = od.FacultyStatus,
                     HodStatus = od.HodStatus,
@@ -2068,6 +2476,7 @@ namespace OnlineOD.Service
                     Department = s.Department,
                     Section = s.Section,
                     Year = s.Year,
+                    Category = s.Category,
                     StaffRole = s.StaffRole,
                     IsActive = s.IsActive
                 })
@@ -2076,23 +2485,27 @@ namespace OnlineOD.Service
 
             var staffDept = (staff.Department ?? "").Trim().ToLower();
             var staffSection = (staff.Section ?? "").Trim().ToLower();
+            var staffCat = (staff.Category ?? "UG").Trim().ToLower();
             var regLower = (registerNumber ?? "").Trim().ToLower();
 
             var student = await _context.Students
                 .AsNoTracking()
                 .Where(s => s.RegisterNumber.ToLower() == regLower)
-                .Select(s => new { s.Department, s.Section, s.Year })
+                .Select(s => new { s.Department, s.Section, s.Year, s.Category })
                 .FirstOrDefaultAsync();
             if (student == null) return false;
 
             var studentDept = (student.Department ?? "").Trim().ToLower();
             var studentSection = (student.Section ?? "").Trim().ToLower();
+            var studentCat = (student.Category ?? "UG").Trim().ToLower();
 
             if (!string.IsNullOrEmpty(staffDept) && studentDept != staffDept)
                 return false;
             if (!string.IsNullOrEmpty(staffSection) && studentSection != staffSection)
                 return false;
             if (staff.Year.HasValue && staff.Year.Value > 0 && student.Year != staff.Year.Value)
+                return false;
+            if (staffCat != studentCat)
                 return false;
 
             return true;
@@ -2301,7 +2714,8 @@ namespace OnlineOD.Service
             string? endDate = null,
             int? year = null,
             string? section = null,
-            int? competitionTypeId = null)
+            int? competitionTypeId = null,
+            string? category = null)
         {
             IQueryable<OdApply> query = _context.OdApplies.AsNoTracking();
 
@@ -2362,6 +2776,7 @@ namespace OnlineOD.Service
                     Name = s.Name,
                     RegisterNumber = s.RegisterNumber,
                     Department = s.Department,
+                    Category = s.Category,
                     Year = s.Year,
                     Section = s.Section
                 })
@@ -2450,6 +2865,14 @@ namespace OnlineOD.Service
                         || associatedStudents.Any(s => NormalizeSectionString(s.Section) == targetSec);
 
                     if (!sectionMatch) continue;
+                }
+
+                // Explicit Category Filter (UG/PG isolation for Class Coordinator)
+                if (!string.IsNullOrWhiteSpace(category) && !category.Equals("All", StringComparison.OrdinalIgnoreCase))
+                {
+                    var targetCategory = category.Trim().ToLower();
+                    bool categoryMatch = associatedStudents.Any(s => (s.Category ?? "UG").Trim().ToLower() == targetCategory);
+                    if (!categoryMatch) continue;
                 }
 
                 // 2. Student Name Filter
@@ -2722,9 +3145,10 @@ namespace OnlineOD.Service
             string? endDate = null,
             int? year = null,
             string? section = null,
-            int? competitionTypeId = null)
+            int? competitionTypeId = null,
+            string? category = null)
         {
-            var data = await SearchOdReportsAsync(department, studentName, registerNumber, classYearSection, eventName, collegeName, odType, certification, startDate, endDate, year, section, competitionTypeId);
+            var data = await SearchOdReportsAsync(department, studentName, registerNumber, classYearSection, eventName, collegeName, odType, certification, startDate, endDate, year, section, competitionTypeId, category);
 
             using var workbook = new ClosedXML.Excel.XLWorkbook();
             var ws = workbook.Worksheets.Add("OD Report");

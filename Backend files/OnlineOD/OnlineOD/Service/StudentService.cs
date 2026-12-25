@@ -68,6 +68,9 @@ namespace OnlineOD.Service
             existing.Department = student.Department;
             existing.Section = student.Section;
             existing.Year = student.Year;
+            existing.Category = string.IsNullOrWhiteSpace(student.Category)
+                ? (existing.Category ?? "UG")
+                : student.Category.Trim().ToUpper();
             existing.DOB = student.DOB;
             existing.semester = student.semester;
             if (!string.IsNullOrWhiteSpace(student.Password) && student.Password != existing.Password)
@@ -92,13 +95,15 @@ namespace OnlineOD.Service
             return true;
         }
 
-        // Student login with transparent migration for legacy plaintext passwords
+        // Student login with case-insensitive RegisterNumber lookup and transparent migration for legacy plaintext passwords
         public async Task<Student?> LoginAsync(string registerNumber, string password)
         {
             if (string.IsNullOrWhiteSpace(registerNumber) || string.IsNullOrWhiteSpace(password))
                 return null;
 
-            var student = await _context.Students.FirstOrDefaultAsync(s => s.RegisterNumber == registerNumber);
+            var normalizedReg = registerNumber.Trim().ToLower();
+            var student = await _context.Students
+                .FirstOrDefaultAsync(s => s.RegisterNumber != null && s.RegisterNumber.Trim().ToLower() == normalizedReg);
             if (student == null || string.IsNullOrEmpty(student.Password))
                 return null;
 
@@ -146,21 +151,23 @@ namespace OnlineOD.Service
             return null;
         }
 
-        // Look up a student by register number only (used to validate group
+        // Look up a student by register number only (case-insensitive — used to validate group
         // members before they're added to a Group OD — no password needed).
         public async Task<Student> GetByRegisterNumberAsync(string registerNumber)
         {
             if (string.IsNullOrWhiteSpace(registerNumber)) return null;
+            var normalizedReg = registerNumber.Trim().ToLower();
             return await _context.Students
                 .AsNoTracking()
-                .FirstOrDefaultAsync(s => s.RegisterNumber == registerNumber);
+                .FirstOrDefaultAsync(s => s.RegisterNumber != null && s.RegisterNumber.Trim().ToLower() == normalizedReg);
         }
 
-        // Get students filtered by department, section, and year (strict scope for Staff 'My Students' view)
-        public async Task<List<Student>> GetStudentsBySectionAsync(string department, string? section, int? year = null)
+        // Get students filtered by department, section, year, and category (strict scope for Staff 'My Students' view)
+        public async Task<List<Student>> GetStudentsBySectionAsync(string department, string? section, int? year = null, string? category = null)
         {
             var dept = (department ?? "").Trim().ToLower();
             var sec = (section ?? "").Trim().ToLower();
+            var cat = (category ?? "").Trim().ToLower();
 
             var query = _context.Students.AsNoTracking().AsQueryable();
 
@@ -177,6 +184,11 @@ namespace OnlineOD.Service
             if (year.HasValue && year.Value > 0)
             {
                 query = query.Where(s => s.Year == year.Value);
+            }
+
+            if (!string.IsNullOrEmpty(cat) && cat != "all")
+            {
+                query = query.Where(s => (s.Category ?? "UG").Trim().ToLower() == cat);
             }
 
             return await query
@@ -210,6 +222,7 @@ namespace OnlineOD.Service
                     Department = s.Department,
                     Section = s.Section,
                     Year = s.Year,
+                    Category = s.Category,
                     StaffRole = s.StaffRole,
                     IsActive = s.IsActive
                 })
@@ -228,12 +241,15 @@ namespace OnlineOD.Service
             var studentDept = (student.Department ?? "").Trim().ToLower();
             var staffSec = (staff.Section ?? "").Trim().ToLower();
             var studentSec = (student.Section ?? "").Trim().ToLower();
+            var staffCat = (staff.Category ?? "UG").Trim().ToLower();
+            var studentCat = (student.Category ?? "UG").Trim().ToLower();
 
             if (staffDept != studentDept ||
+                staffCat != studentCat ||
                 (!string.IsNullOrEmpty(staffSec) && staffSec != studentSec) ||
                 (staff.Year.HasValue && staff.Year.Value > 0 && staff.Year.Value != student.Year))
             {
-                throw new UnauthorizedAccessException("You are only authorized to activate or deactivate students in your assigned department, year, and section.");
+                throw new UnauthorizedAccessException("You are only authorized to activate or deactivate students in your assigned department, category, year, and section.");
             }
 
             student.IsActive = !student.IsActive;
@@ -241,12 +257,13 @@ namespace OnlineOD.Service
             return student;
         }
 
-        // Get all students (or strictly filtered by department/section/year) with calculated OD counts (Total, Approved, Rejected)
-        public async Task<List<StudentOdHistoryDto>> GetStudentsOdHistoryAsync(string? department = null, string? section = null, int? year = null)
+        // Get all students (or strictly filtered by department/section/year/category) with calculated OD counts (Total, Approved, Rejected)
+        public async Task<List<StudentOdHistoryDto>> GetStudentsOdHistoryAsync(string? department = null, string? section = null, int? year = null, string? category = null)
         {
             var query = _context.Students.AsNoTracking().AsQueryable();
             var dept = (department ?? "").Trim().ToLower();
             var sec = (section ?? "").Trim().ToLower();
+            var cat = (category ?? "").Trim().ToLower();
 
             if (!string.IsNullOrEmpty(dept))
             {
@@ -263,6 +280,11 @@ namespace OnlineOD.Service
                 query = query.Where(s => s.Year == year.Value);
             }
 
+            if (!string.IsNullOrEmpty(cat) && cat != "all")
+            {
+                query = query.Where(s => (s.Category ?? "UG").Trim().ToLower() == cat);
+            }
+
             var students = await query
                 .OrderBy(s => s.RegisterNumber)
                 .Select(s => new
@@ -271,6 +293,7 @@ namespace OnlineOD.Service
                     s.Name,
                     s.RegisterNumber,
                     s.Department,
+                    s.Category,
                     s.Section,
                     s.Year
                 })
@@ -393,6 +416,7 @@ namespace OnlineOD.Service
                     RegisterNumber = s.RegisterNumber,
                     Class = s.Department,
                     Department = s.Department,
+                    Category = s.Category ?? "UG",
                     Section = s.Section,
                     Year = s.Year,
                     TotalOdCount = totalCount,

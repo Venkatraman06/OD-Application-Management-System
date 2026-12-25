@@ -56,6 +56,9 @@ namespace OnlineOD.Models
         [MaxLength(500)]
         public string? EventCoordinatorRemarks { get; set; }
 
+        public string? EventCoordinatorRejectedRegisterNumbers { get; set; }
+        public string? EventCoordinatorMemberRemarks { get; set; }
+
         public bool StaffOverrideUsed { get; set; } = false;
         public int? StaffOverrideById { get; set; }
 

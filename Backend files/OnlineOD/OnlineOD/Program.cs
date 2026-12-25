@@ -294,6 +294,8 @@ using (var scope = app.Services.CreateScope())
                     ALTER TABLE ""OdApplies"" ADD COLUMN IF NOT EXISTS ""EventCoordinatorName"" varchar(150) NULL;
                     ALTER TABLE ""OdApplies"" ADD COLUMN IF NOT EXISTS ""EventCoordinatorActionDate"" timestamp with time zone NULL;
                     ALTER TABLE ""OdApplies"" ADD COLUMN IF NOT EXISTS ""EventCoordinatorRemarks"" varchar(500) NULL;
+                    ALTER TABLE ""OdApplies"" ADD COLUMN IF NOT EXISTS ""EventCoordinatorRejectedRegisterNumbers"" text NULL;
+                    ALTER TABLE ""OdApplies"" ADD COLUMN IF NOT EXISTS ""EventCoordinatorMemberRemarks"" text NULL;
                     ALTER TABLE ""OdApplies"" ADD COLUMN IF NOT EXISTS ""StaffOverrideUsed"" boolean NOT NULL DEFAULT FALSE;
                     ALTER TABLE ""OdApplies"" ADD COLUMN IF NOT EXISTS ""StaffOverrideById"" integer NULL;
                     ALTER TABLE ""OdApplies"" ADD COLUMN IF NOT EXISTS ""StaffOverrideByName"" varchar(150) NULL;
@@ -448,6 +450,10 @@ using (var scope = app.Services.CreateScope())
                         ALTER TABLE [OdApplies] ADD [EventCoordinatorActionDate] datetime2 NULL;
                     IF COL_LENGTH('OdApplies', 'EventCoordinatorRemarks') IS NULL
                         ALTER TABLE [OdApplies] ADD [EventCoordinatorRemarks] nvarchar(500) NULL;
+                    IF COL_LENGTH('OdApplies', 'EventCoordinatorRejectedRegisterNumbers') IS NULL
+                        ALTER TABLE [OdApplies] ADD [EventCoordinatorRejectedRegisterNumbers] nvarchar(max) NULL;
+                    IF COL_LENGTH('OdApplies', 'EventCoordinatorMemberRemarks') IS NULL
+                        ALTER TABLE [OdApplies] ADD [EventCoordinatorMemberRemarks] nvarchar(max) NULL;
                     IF COL_LENGTH('OdApplies', 'StaffOverrideUsed') IS NULL
                         ALTER TABLE [OdApplies] ADD [StaffOverrideUsed] bit NOT NULL CONSTRAINT DF_OdApplies_StaffOverrideUsed DEFAULT 0;
                     IF COL_LENGTH('OdApplies', 'StaffOverrideById') IS NULL

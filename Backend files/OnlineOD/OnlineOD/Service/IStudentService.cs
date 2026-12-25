@@ -12,8 +12,8 @@ namespace OnlineOD.Service
         Task<bool> DeleteStudentAsync(int id);
         Task<Student> LoginAsync(string registerNumber, string password);
         Task<Student> GetByRegisterNumberAsync(string registerNumber);
-        Task<List<Student>> GetStudentsBySectionAsync(string department, string? section, int? year = null);
+        Task<List<Student>> GetStudentsBySectionAsync(string department, string? section, int? year = null, string? category = null);
         Task<Student?> ToggleStudentStatusAsync(int studentId, int staffId);
-        Task<List<StudentOdHistoryDto>> GetStudentsOdHistoryAsync(string? department = null, string? section = null, int? year = null);
+        Task<List<StudentOdHistoryDto>> GetStudentsOdHistoryAsync(string? department = null, string? section = null, int? year = null, string? category = null);
     }
 }

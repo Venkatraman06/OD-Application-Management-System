@@ -135,15 +135,16 @@ namespace OnlineOD.Service
             return true;
         }
 
-        // this will check the staff details in my database for login with transparent migration for legacy plaintext passwords
-        public async Task<Staff?> LoginAsync(string username, string password)
+        // Authenticate staff by case-insensitive Employee Number (RollNumber) with transparent migration for legacy plaintext passwords
+        public async Task<Staff?> LoginAsync(string employeeNumber, string password)
         {
-            if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
+            if (string.IsNullOrWhiteSpace(employeeNumber) || string.IsNullOrWhiteSpace(password))
                 return null;
 
+            var normalizedEmpNo = employeeNumber.Trim().ToLower();
             var staff = await _context.Staffs
                 .AsNoTracking()
-                .Where(s => s.Name == username || s.RollNumber == username)
+                .Where(s => s.RollNumber != null && s.RollNumber.Trim().ToLower() == normalizedEmpNo)
                 .Select(s => new Staff
                 {
                     StaffId = s.StaffId,

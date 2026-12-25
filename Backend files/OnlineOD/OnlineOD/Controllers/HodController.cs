@@ -198,12 +198,13 @@ namespace OnlineOD.Controllers
         [HttpPost("Login")]
         public async Task<IActionResult> Login([FromBody] StaffLoginDto dto)
         {
-            if (dto == null || string.IsNullOrEmpty(dto.Name) || string.IsNullOrEmpty(dto.Password))
-                return BadRequest("Username and Password are required");
+            var employeeNumber = dto?.EffectiveEmployeeNumber ?? string.Empty;
+            if (dto == null || string.IsNullOrWhiteSpace(employeeNumber) || string.IsNullOrEmpty(dto.Password))
+                return BadRequest(new { message = "Employee Number and Password are required." });
 
-            var hod = await _hodService.LoginAsync(dto.Name, dto.Password);
+            var hod = await _hodService.LoginAsync(employeeNumber, dto.Password);
             if (hod == null)
-                return Unauthorized("Invalid username or password");
+                return Unauthorized(new { message = "Invalid Employee Number or password." });
 
             if (!hod.IsActive)
                 return StatusCode(403, new { message = "Your account has been deactivated. Please contact the administrator." });

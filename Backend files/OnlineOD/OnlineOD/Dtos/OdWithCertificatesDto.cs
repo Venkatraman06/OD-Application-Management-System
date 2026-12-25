@@ -25,6 +25,7 @@ namespace OnlineOD.Dtos
         public string? Reason { get; set; }
         public string? CollegeIndustry { get; set; }
         public int? Year { get; set; }
+        public string? Category { get; set; }
         public DateTime AppliedDate { get; set; }
         public string FacultyStatus { get; set; } = "Pending";
         public string HodStatus { get; set; } = "Pending";
@@ -35,6 +36,8 @@ namespace OnlineOD.Dtos
         public string? EventCoordinatorName { get; set; }
         public DateTime? EventCoordinatorActionDate { get; set; }
         public string? EventCoordinatorRemarks { get; set; }
+        public string? EventCoordinatorRejectedRegisterNumbers { get; set; }
+        public string? EventCoordinatorMemberRemarks { get; set; }
         public bool StaffOverrideUsed { get; set; }
         public int? StaffOverrideById { get; set; }
         public string? StaffOverrideByName { get; set; }
@@ -81,5 +84,6 @@ namespace OnlineOD.Dtos
         public string? Department { get; set; }
         public string? Section { get; set; }
         public int? Year { get; set; }
+        public string? Category { get; set; }
     }
 }

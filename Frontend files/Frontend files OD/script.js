@@ -506,7 +506,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const password = passwordInput.value.trim();
 
         if (!rollNumber) {
-            showError('rollno', 'Register number required');
+            showError('rollno', 'Register / Employee number required');
             return;
         }
         if (!password) {
@@ -518,11 +518,11 @@ document.addEventListener('DOMContentLoaded', () => {
         await loginChain(rollNumber, password);
     });
 
-    async function loginChain(username, password) {
+    async function loginChain(identifier, password) {
         const [studentSettled, facultySettled, hodSettled] = await Promise.allSettled([
-            tryLogin(`${API_BASE}/api/Student/login`, { registerNumber: username, password: password }),
-            tryLogin(`${API_BASE}/api/Faculty/Login`, { name: username, password: password }),
-            tryLogin(`${API_BASE}/api/Hod/Login`, { name: username, password: password })
+            tryLogin(`${API_BASE}/api/Student/login`, { registerNumber: identifier, password: password }),
+            tryLogin(`${API_BASE}/api/Faculty/Login`, { employeeNumber: identifier, password: password }),
+            tryLogin(`${API_BASE}/api/Hod/Login`, { employeeNumber: identifier, password: password })
         ]);
 
         const studentResult = studentSettled.status === 'fulfilled' ? studentSettled.value : { success: false };

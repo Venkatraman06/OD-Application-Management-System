@@ -1092,12 +1092,25 @@ document.addEventListener('DOMContentLoaded', async () => {
         const ecName = od.eventCoordinatorName ? escHtml(od.eventCoordinatorName) : 'Not Assigned';
         const ackDate = od.eventCoordinatorActionDate ? fmtDT(od.eventCoordinatorActionDate) : '';
         const remarks = od.eventCoordinatorRemarks ? escHtml(od.eventCoordinatorRemarks) : '';
+        const ecRejList = (od.eventCoordinatorRejectedRegisterNumbers || '').split(',').map(r => r.trim()).filter(Boolean);
+        let auditMap = {};
+        try { if (od.eventCoordinatorMemberRemarks) auditMap = JSON.parse(od.eventCoordinatorMemberRemarks) || {}; } catch {}
 
         let metaLines = `<div class="ec-ack-meta"><strong>Coordinator:</strong> ${ecName}`;
         if (od.competitionType) metaLines += ` &nbsp;|&nbsp; <strong>Type:</strong> ${escHtml(od.competitionType)}`;
         metaLines += `</div>`;
         if (ackDate) metaLines += `<div class="ec-ack-meta"><strong>Acknowledged On:</strong> ${escHtml(ackDate)}</div>`;
         if (remarks) metaLines += `<div class="ec-ack-meta"><strong>Remarks:</strong> ${remarks}</div>`;
+        if (ecRejList.length > 0) {
+            const parts = ecRejList.map(reg => {
+                const info = auditMap[reg.toUpperCase()] || auditMap[reg] || {};
+                return `${escHtml(reg)}${info.reason ? ' (' + escHtml(info.reason) + ')' : ''}`;
+            });
+            metaLines += `<div class="ec-ack-meta" style="color:#fca5a5;"><strong>EC Rejected Member(s):</strong> ${parts.join(', ')}</div>`;
+        }
+        if (od.isDateEdited) {
+            metaLines += `<div class="ec-ack-meta" style="color:#5eead4;"><strong>Dates Updated ${od.dateEditedBy ? 'by ' + escHtml(od.dateEditedBy) : ''}:</strong> ${escHtml(fmtDate(od.originalFromDate) || '-')} → ${escHtml(fmtDate(od.originalToDate) || '-')} ⟶ <b>${escHtml(fmtDate(od.fromDate) || '-')} → ${escHtml(fmtDate(od.toDate) || '-')}</b></div>`;
+        }
 
         let overrideHtml = '';
         if (od.staffOverrideUsed) {
@@ -1654,19 +1667,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     function renderMemberChipsHod(od) {
         const members = (od.registerNumbers || '').split(',').map(r => r.trim()).filter(r => r);
         const rejected = (od.facultyRejectedRegisterNumbers || '').split(',').map(r => r.trim()).filter(r => r);
+        const ecRejected = (od.eventCoordinatorRejectedRegisterNumbers || '').split(',').map(r => r.trim()).filter(r => r);
         const overridden = (od.hodApprovedRegisterNumbers || '').split(',').map(r => r.trim()).filter(r => r);
 
         if (members.length === 0) return '';
 
         const chips = members.map(reg => {
             const wasRejected = rejected.some(r => r.toLowerCase() === reg.toLowerCase());
+            const wasEcRejected = ecRejected.some(r => r.toLowerCase() === reg.toLowerCase());
             const isOverridden = overridden.some(r => r.toLowerCase() === reg.toLowerCase());
-            const showAsRejected = wasRejected && !isOverridden;
+            const showAsRejected = (wasRejected || wasEcRejected) && !isOverridden;
             const known = reg.toLowerCase() === (od.registerNumber || '').toLowerCase()
                 ? { name: od.studentName, section: od.section || od.Section || '' }
                 : lookupStudent(reg);
             const memberSection = known?.section || '';
-            const label = `${reg}${known?.name ? ' — ' + known.name : ''}${memberSection ? ` (Sec ${memberSection})` : ''}`;
+            const label = `${reg}${known?.name ? ' — ' + known.name : ''}${memberSection ? ` (Sec ${memberSection})` : ''}${wasEcRejected && !isOverridden ? ' [EC Rejected]' : ''}`;
 
             return `
                 <div class="member-chip-wrap" style="display:inline-block;position:relative;margin:4px 6px 4px 0">

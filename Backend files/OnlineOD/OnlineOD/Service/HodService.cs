@@ -86,6 +86,9 @@ namespace OnlineOD.Service
             existing.Name = hod.Name;
             existing.RollNumber = hod.RollNumber;
             existing.Department = hod.Department;
+            existing.Category = string.IsNullOrWhiteSpace(hod.Category)
+                ? (existing.Category ?? "UG")
+                : hod.Category.Trim().ToUpper();
             if (!string.IsNullOrWhiteSpace(hod.Password) && hod.Password != existing.Password)
             {
                 existing.Password = _passwordHasher.HashPassword(existing, hod.Password);
@@ -108,15 +111,16 @@ namespace OnlineOD.Service
             return true;
         }
 
-        // this will check the hod details for login from my database with transparent migration for legacy plaintext passwords
-        public async Task<Hod?> LoginAsync(string username, string password)
+        // Authenticate HOD by case-insensitive Employee Number (RollNumber) with transparent migration for legacy plaintext passwords
+        public async Task<Hod?> LoginAsync(string employeeNumber, string password)
         {
-            if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
+            if (string.IsNullOrWhiteSpace(employeeNumber) || string.IsNullOrWhiteSpace(password))
                 return null;
 
+            var normalizedEmpNo = employeeNumber.Trim().ToLower();
             var hod = await _context.Hods
                 .AsNoTracking()
-                .Where(h => h.Name == username)
+                .Where(h => h.RollNumber != null && h.RollNumber.Trim().ToLower() == normalizedEmpNo)
                 .Select(h => new Hod
                 {
                     HodId = h.HodId,

@@ -585,9 +585,18 @@ namespace OnlineOD.Services
             string registerNumbers = "",
             string collegeIndustry = "",
             string startTime = "",
-            string endTime = "")
+            string endTime = "",
+            string? memberName = null,
+            string? memberRegisterNumber = null,
+            bool isDateEdited = false,
+            string? originalFromDate = null,
+            string? originalToDate = null,
+            string? originalStartTime = null,
+            string? originalEndTime = null)
         {
-            var safeStatus = string.Equals(ackStatus, "Rejected", StringComparison.OrdinalIgnoreCase) ? "Rejected" : "Approved";
+            var safeStatus = string.Equals(ackStatus, "Rejected", StringComparison.OrdinalIgnoreCase)
+                ? "Rejected"
+                : (string.Equals(ackStatus, "Member Rejected", StringComparison.OrdinalIgnoreCase) ? "Member Rejected" : "Approved");
             var statusColor = safeStatus == "Approved" ? "#10b981" : "#ef4444";
             var safeCoord = System.Net.WebUtility.HtmlEncode(eventCoordinatorName);
             var safeTime = System.Net.WebUtility.HtmlEncode(ackDateTime);
@@ -596,8 +605,11 @@ namespace OnlineOD.Services
             var extraRows =
                 $"<tr><td style='padding:6px 0;color:#6b7280;width:160px'>Event Coordinator</td><td style='color:#111827'><b>{safeCoord}</b></td></tr>" +
                 $"<tr><td style='padding:6px 0;color:#6b7280'>Acknowledgement Status</td><td><span style='display:inline-block;padding:2px 10px;border-radius:12px;background:{statusColor};color:#ffffff;font-weight:700;font-size:12px'>{safeStatus}</span></td></tr>" +
+                (string.IsNullOrWhiteSpace(memberRegisterNumber) ? "" : $"<tr><td style='padding:6px 0;color:#6b7280'>Affected Member</td><td style='color:#111827'><b>{System.Net.WebUtility.HtmlEncode(memberName ?? memberRegisterNumber)}</b> ({System.Net.WebUtility.HtmlEncode(memberRegisterNumber)})</td></tr>") +
+                (isDateEdited ? $"<tr><td style='padding:6px 0;color:#6b7280'>Original OD Date / Time</td><td style='color:#6b7280;text-decoration:line-through'>{System.Net.WebUtility.HtmlEncode(originalFromDate ?? "-")} → {System.Net.WebUtility.HtmlEncode(originalToDate ?? "-")} {System.Net.WebUtility.HtmlEncode(!string.IsNullOrWhiteSpace(originalStartTime) ? $"({originalStartTime} - {originalEndTime})" : "")}</td></tr>" +
+                $"<tr><td style='padding:6px 0;color:#6b7280'>Updated OD Date / Time</td><td style='color:#0f766e'><b>{System.Net.WebUtility.HtmlEncode(fromDate)} → {System.Net.WebUtility.HtmlEncode(toDate)} {System.Net.WebUtility.HtmlEncode(!string.IsNullOrWhiteSpace(startTime) ? $"({startTime} - {endTime})" : "")}</b></td></tr>" : "") +
                 (string.IsNullOrWhiteSpace(safeTime) ? "" : $"<tr><td style='padding:6px 0;color:#6b7280'>Acknowledged On</td><td style='color:#111827'>{safeTime}</td></tr>") +
-                (string.IsNullOrWhiteSpace(safeRemarks) ? "" : $"<tr><td style='padding:6px 0;color:#6b7280;vertical-align:top'>Remarks</td><td style='color:#111827'>{safeRemarks}</td></tr>");
+                (string.IsNullOrWhiteSpace(safeRemarks) ? "" : $"<tr><td style='padding:6px 0;color:#6b7280;vertical-align:top'>Remarks / Reason</td><td style='color:#111827'>{safeRemarks}</td></tr>");
 
             var intro = $"<b>Event Coordinator has acknowledged the OD application.</b> Result: <b style='color:{statusColor}'>{safeStatus}</b>. Please review and proceed with your Class Staff decision.";
             var rows = OdRows(studentName, registerNumber, department, eventName, fromDate, toDate, isGroup, groupName, registerNumbers, collegeIndustry, startTime, endTime, competitionType, yearSection, extraRows);

@@ -48,7 +48,8 @@ namespace OnlineOD.Controllers
                 var scopedStudents = await _studentService.GetStudentsBySectionAsync(
                     authStaff.Department ?? "",
                     authStaff.Section,
-                    authStaff.Year);
+                    authStaff.Year,
+                    authStaff.Category);
 
                 return Ok(scopedStudents.Select(s => new
                 {
@@ -302,7 +303,7 @@ namespace OnlineOD.Controllers
         // GET /api/Student/BySection?department=CS&section=B
         [Authorize(Roles = "Staff,HOD,Admin")]
         [HttpGet("BySection")]
-        public async Task<IActionResult> GetBySection([FromQuery] string department, [FromQuery] string? section = null, [FromQuery] int? year = null)
+        public async Task<IActionResult> GetBySection([FromQuery] string department = "", [FromQuery] string? section = null, [FromQuery] int? year = null, [FromQuery] string? category = null)
         {
             if (User.IsInRole("Staff"))
             {
@@ -320,6 +321,7 @@ namespace OnlineOD.Controllers
                 department = authStaff.Department ?? "";
                 section = authStaff.Section;
                 year = authStaff.Year;
+                category = authStaff.Category ?? "UG";
             }
             else if (User.IsInRole("HOD"))
             {
@@ -334,14 +336,14 @@ namespace OnlineOD.Controllers
                 department = authHod.Department ?? "";
             }
 
-            var list = await _studentService.GetStudentsBySectionAsync(department, section, year);
+            var list = await _studentService.GetStudentsBySectionAsync(department, section, year, category);
             return Ok(list);
         }
 
         // GET /api/Student/OdHistory?department=CSE&section=A
         [Authorize(Roles = "Staff,HOD,Admin")]
         [HttpGet("OdHistory")]
-        public async Task<IActionResult> GetOdHistory([FromQuery] string? department = null, [FromQuery] string? section = null, [FromQuery] int? year = null)
+        public async Task<IActionResult> GetOdHistory([FromQuery] string? department = null, [FromQuery] string? section = null, [FromQuery] int? year = null, [FromQuery] string? category = null)
         {
             if (User.IsInRole("Staff"))
             {
@@ -359,6 +361,7 @@ namespace OnlineOD.Controllers
                 department = authStaff.Department;
                 section = authStaff.Section;
                 year = authStaff.Year;
+                category = authStaff.Category ?? "UG";
             }
             else if (User.IsInRole("HOD"))
             {
@@ -373,7 +376,7 @@ namespace OnlineOD.Controllers
                 department = authHod.Department;
             }
 
-            var list = await _studentService.GetStudentsOdHistoryAsync(department, section, year);
+            var list = await _studentService.GetStudentsOdHistoryAsync(department, section, year, category);
             return Ok(list);
         }
 
