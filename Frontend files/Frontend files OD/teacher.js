@@ -361,6 +361,125 @@ document.addEventListener('DOMContentLoaded', async () => {
         return studentLookup[(reg || '').trim().toLowerCase()] || null;
     }
 
+    function getApplicantInfo(od) {
+        if (!od) return { name: '', reg: '' };
+        const name = (od.appliedByName || od.AppliedByName || od.studentName || '').trim();
+        const reg = (od.appliedByRegisterNumber || od.AppliedByRegisterNumber || od.registerNumber || '').trim();
+        return { name, reg };
+    }
+
+    function getGroupMemberRecords(od) {
+        if (!od) return [];
+        const applicant = getApplicantInfo(od);
+        const applicantRegLower = applicant.reg.toLowerCase();
+        const members = (od.registerNumbers || od.RegisterNumbers || '')
+            .split(',')
+            .map(r => r.trim())
+            .filter(Boolean);
+        const gmList = od.groupMembers || od.GroupMembers || [];
+
+        const resolveOne = (reg) => {
+            const regLower = reg.trim().toLowerCase();
+            const isApplicant = Boolean(applicantRegLower && regLower === applicantRegLower);
+            const gm = Array.isArray(gmList)
+                ? gmList.find(m => ((m.registerNumber || m.RegisterNumber || '').trim().toLowerCase()) === regLower)
+                : null;
+            const stu = lookupStudent(reg);
+            const gmName = (gm?.name || gm?.Name || '').trim();
+            const stuName = (stu?.name || '').trim();
+            const gmDept = (gm?.department || gm?.Department || '').trim();
+            const stuDept = (stu?.department || '').trim();
+            const gmSec = (gm?.section || gm?.Section || '').trim();
+            const stuSec = (stu?.section || '').trim();
+            const gmYear = gm?.year ?? gm?.Year ?? '';
+            const stuYear = stu?.year ?? '';
+            const gmCat = (gm?.category || gm?.Category || '').trim();
+            const stuCat = (stu?.category || '').trim();
+
+            return {
+                registerNumber: (gm?.registerNumber || gm?.RegisterNumber || reg).trim(),
+                name: gmName || stuName || (isApplicant ? applicant.name : ''),
+                department: gmDept || stuDept || (isApplicant ? (od.department || '') : ''),
+                section: gmSec || stuSec || (isApplicant ? (od.section || od.Section || '') : ''),
+                year: (gmYear !== '' && gmYear != null)
+                    ? gmYear
+                    : ((stuYear !== '' && stuYear != null) ? stuYear : (isApplicant ? (od.year ?? od.Year ?? '') : '')),
+                category: gmCat || stuCat || (isApplicant ? (od.category || 'UG') : 'UG'),
+                isApplicant
+            };
+        };
+
+        if (od.isGroupOd) {
+            return members.map(resolveOne);
+        }
+        return applicant.reg ? [resolveOne(applicant.reg)] : [];
+    }
+
+    function isMyClassMemberRecord(m) {
+        if (!m) return false;
+        const memberDept = (m.department || '').trim().toLowerCase();
+        const memberSec = (m.section || '').trim().toLowerCase();
+        const memberYear = m.year;
+        const deptOk = memberDept === (dept || '').trim().toLowerCase();
+        const secOk = !section || memberSec === (section || '').trim().toLowerCase();
+        const yearOk = !year || memberYear === '' || memberYear == null || String(memberYear) === String(year);
+        return deptOk && secOk && yearOk;
+    }
+
+    function formatOdDateTimeSummary(od) {
+        if (!od) return '-';
+        const dateRange = `${fmtDate(od.fromDate) || '-'} → ${fmtDate(od.toDate) || '-'}`;
+        const timeRange = formatTimeRangeLabel(od.startTime ?? od.StartTime, od.endTime ?? od.EndTime);
+        return timeRange ? `${dateRange} (${timeRange})` : dateRange;
+    }
+
+    function buildOdConfirmDetails(od, targetMembers = []) {
+        if (!od) return [];
+        const applicant = getApplicantInfo(od);
+        const details = [];
+        details.push(['Applied By', `${applicant.name || 'Unknown Student'}${applicant.reg ? ' (' + applicant.reg + ')' : ''}`]);
+
+        const list = Array.isArray(targetMembers) && targetMembers.length > 0
+            ? targetMembers
+            : (!od.isGroupOd ? [{
+                registerNumber: applicant.reg,
+                name: applicant.name,
+                department: od.department || '',
+                category: od.category || 'UG',
+                year: od.year ?? od.Year ?? '',
+                section: od.section || od.Section || ''
+            }] : []);
+
+        if (list.length === 1) {
+            const m = list[0];
+            details.push(['Member Name', m.name || 'Unknown Student']);
+            details.push(['Register Number', m.registerNumber || '-']);
+            details.push(['Department', m.department || '-']);
+            details.push(['Category', m.category || 'UG']);
+            details.push(['Study Year', (m.year !== '' && m.year != null) ? String(m.year) : '-']);
+            details.push(['Section', m.section || '-']);
+        } else if (list.length > 1) {
+            list.forEach((m, idx) => {
+                const classParts = [
+                    m.department || '-',
+                    m.category || 'UG',
+                    (m.year !== '' && m.year != null) ? `Year ${m.year}` : '',
+                    m.section ? `Sec ${m.section}` : ''
+                ].filter(Boolean).join(' · ');
+                details.push([`Member ${idx + 1}`, `${m.name || 'Unknown Student'} (${m.registerNumber}) — ${classParts}`]);
+            });
+        }
+
+        details.push(['OD Event Name', od.event || '-']);
+        details.push(['OD Date & Time', formatOdDateTimeSummary(od)]);
+
+        if (od.requiresEventCoordinatorAck) {
+            const ecStat = od.eventCoordinatorStatus || 'Pending';
+            details.push(['EC Acknowledgement', `${ecStat}${od.eventCoordinatorName ? ' (' + od.eventCoordinatorName + ')' : ''}`]);
+        }
+        return details;
+    }
+
     // For a group OD, figures out which members belong to THIS staff's own
     // Department + Year + Section, and whether every one of them already has a
     // faculty decision recorded.
@@ -368,28 +487,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (!od.isGroupOd) {
             return { mineTotal: 1, mineDecided: od.facultyStatus !== 'Pending' };
         }
-        const members = (od.registerNumbers || '').split(',').map(r => r.trim()).filter(r => r);
         const approved = (od.facultyApprovedRegisterNumbers || '').split(',').map(r => r.trim().toLowerCase()).filter(Boolean);
         const rejected = (od.facultyRejectedRegisterNumbers || '').split(',').map(r => r.trim().toLowerCase()).filter(Boolean);
-        const gmList = od.groupMembers || od.GroupMembers || [];
+        const mine = getGroupMemberRecords(od).filter(isMyClassMemberRecord);
 
-        const mine = members.filter(reg => {
-            const isApplicant = reg.toLowerCase() === (od.registerNumber || '').toLowerCase();
-            const gm = Array.isArray(gmList) ? gmList.find(m => (m.registerNumber || m.RegisterNumber || '').toLowerCase() === reg.toLowerCase()) : null;
-            const known = gm || lookupStudent(reg);
-            const memberDept = isApplicant ? (od.department || '') : (known?.department || '');
-            const memberSection = isApplicant ? (od.section || od.Section || '') : (known?.section || '');
-            const memberYear = isApplicant ? (od.year ?? od.Year ?? '') : (known?.year ?? '');
-
-            const deptOk = memberDept.trim().toLowerCase() === (dept || '').trim().toLowerCase();
-            const secOk = !section || memberSection.trim().toLowerCase() === (section || '').trim().toLowerCase();
-            const yearOk = !year || !memberYear || String(memberYear) === String(year);
-            return deptOk && secOk && yearOk;
+        const mineDecided = mine.length > 0 && mine.every(m => {
+            const rLower = m.registerNumber.toLowerCase();
+            return approved.includes(rLower) || rejected.includes(rLower);
         });
-
-        const mineDecided = mine.length > 0 && mine.every(reg =>
-            approved.includes(reg.toLowerCase()) || rejected.includes(reg.toLowerCase())
-        );
         return { mineTotal: mine.length, mineDecided };
     }
 
@@ -1746,7 +1851,17 @@ document.addEventListener('DOMContentLoaded', async () => {
         const searchInput = document.getElementById('searchInput');
         if (searchInput && searchInput.value.trim()) {
             const q = searchInput.value.trim().toLowerCase();
-            filtered = filtered.filter(o => (o.registerNumber||'').toLowerCase().includes(q));
+            filtered = filtered.filter(o => {
+                if ((o.registerNumber || '').toLowerCase().includes(q)) return true;
+                if ((o.studentName || '').toLowerCase().includes(q)) return true;
+                if ((o.appliedByName || '').toLowerCase().includes(q)) return true;
+                if ((o.registerNumbers || '').toLowerCase().includes(q)) return true;
+                const gmList = o.groupMembers || o.GroupMembers || [];
+                return Array.isArray(gmList) && gmList.some(m =>
+                    ((m.name || m.Name || '').toLowerCase().includes(q)) ||
+                    ((m.registerNumber || m.RegisterNumber || '').toLowerCase().includes(q))
+                );
+            });
         }
 
         // Pending requests are sorted by soonest-starting OD first, so the
@@ -1900,13 +2015,40 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (container) container.innerHTML = ods.map(od => {
             const countdown = odDateCountdownLabel(od.fromDate, od.toDate);
             const userSec = (localStorage.getItem('userSection') || section || '').trim().toLowerCase();
-            const isMySec = !isEc && userSec && (od.section || '').trim().toLowerCase() === userSec;
-            const secBadgeHtml = od.section ? `<span class="status-badge" style="font-size:10px;padding:2px 8px;margin-left:4px;${isMySec ? 'background:rgba(16,185,129,0.2);color:#10b981;border:1px solid rgba(16,185,129,0.4);font-weight:600' : 'background:rgba(255,255,255,0.08);color:#94a3b8;border:1px solid rgba(255,255,255,0.12)'}">${isMySec ? '⭐ My ' : ''}Sec ${od.section}</span>` : '';
+            const applicant = getApplicantInfo(od);
+            const allMembers = getGroupMemberRecords(od);
+            const myMembers = (!isEc && od.isGroupOd) ? allMembers.filter(isMyClassMemberRecord) : [];
+
+            let headerName = applicant.name || '';
+            let headerReg = applicant.reg || '';
+            let headerDept = od.department || '';
+            let headerYear = od.year || '';
+            let headerSection = od.section || '';
+            let regDisplayHtml = '';
+
+            if (!isEc && od.isGroupOd && myMembers.length > 0) {
+                headerName = myMembers.map(m => m.name || m.registerNumber).join(', ');
+                headerDept = myMembers[0].department || od.department || '';
+                headerYear = (myMembers[0].year !== '' && myMembers[0].year != null) ? myMembers[0].year : (od.year || '');
+                headerSection = myMembers[0].section || od.section || '';
+                if (myMembers.length === 1) {
+                    headerReg = myMembers[0].registerNumber;
+                    regDisplayHtml = window.renderRegHover ? window.renderRegHover(headerReg, headerName) : escHtml(headerReg);
+                } else {
+                    regDisplayHtml = myMembers.map(m =>
+                        window.renderRegHover ? window.renderRegHover(m.registerNumber, m.name || '') : escHtml(m.registerNumber)
+                    ).join(', ');
+                }
+            } else {
+                regDisplayHtml = window.renderRegHover ? window.renderRegHover(headerReg, headerName) : escHtml(headerReg);
+            }
+
+            const isMySec = !isEc && userSec && (headerSection || '').trim().toLowerCase() === userSec;
+            const secBadgeHtml = headerSection ? `<span class="status-badge" style="font-size:10px;padding:2px 8px;margin-left:4px;${isMySec ? 'background:rgba(16,185,129,0.2);color:#10b981;border:1px solid rgba(16,185,129,0.4);font-weight:600' : 'background:rgba(255,255,255,0.08);color:#94a3b8;border:1px solid rgba(255,255,255,0.12)'}">${isMySec ? '⭐ My ' : ''}Sec ${escHtml(headerSection)}</span>` : '';
             const missingCerts = od.missingPreviousCertificates || od.MissingPreviousCertificates || [];
             const members = (od.registerNumbers || od.RegisterNumbers || '').split(',').map(r => r.trim()).filter(r => r);
             const totalGroupMembersCount = od.isGroupOd ? (members.length || 1) : 1;
             const missingCertBannerHtml = window.renderMissingCertWarningHtml ? window.renderMissingCertWarningHtml(missingCerts, od.isGroupOd, totalGroupMembersCount) : '';
-            const regHtml = window.renderRegHover ? window.renderRegHover(od.registerNumber, od.studentName) : (od.registerNumber || '');
             const topStatus = isEc ? (od.eventCoordinatorStatus || 'Pending') : (od.facultyStatus || 'Pending');
 
             return `
@@ -1914,15 +2056,16 @@ document.addEventListener('DOMContentLoaded', async () => {
                 ${missingCertBannerHtml}
                 ${countdown.text ? `<div class="od-countdown-banner ${countdown.cls}">${countdown.text}</div>` : ''}
                 <div class="card-header">
-                    <div class="student-avatar">${(od.studentName||'S').charAt(0).toUpperCase()}</div>
+                    <div class="student-avatar">${(headerName || 'S').charAt(0).toUpperCase()}</div>
                     <div class="student-info">
-                        <h3>${od.studentName || ''} ${od.isGroupOd ? `<span class="status-badge" style="font-size:10px;padding:2px 8px;margin-left:6px;background:rgba(99,102,241,0.15);color:#a5b4fc;border:1px solid rgba(99,102,241,0.3)">GROUP: ${od.groupName || ''}</span>` : ''} ${od.competitionType ? `<span class="competition-tag" title="Competition Type" style="font-size:10px;padding:2px 8px;margin-left:4px">${escCompType(od.competitionType)}</span>` : ''} ${secBadgeHtml}</h3>
-                        <p>${regHtml} &bull; ${od.department || ''} &bull; Year ${od.year || ''}${od.section ? ' &bull; Sec ' + od.section : ''}</p>
+                        <h3>${escHtml(headerName)} ${od.isGroupOd ? `<span class="status-badge" style="font-size:10px;padding:2px 8px;margin-left:6px;background:rgba(99,102,241,0.15);color:#a5b4fc;border:1px solid rgba(99,102,241,0.3)">GROUP: ${escHtml(od.groupName || '')}</span>` : ''} ${od.competitionType ? `<span class="competition-tag" title="Competition Type" style="font-size:10px;padding:2px 8px;margin-left:4px">${escCompType(od.competitionType)}</span>` : ''} ${secBadgeHtml}</h3>
+                        <p>${regDisplayHtml} &bull; ${escHtml(headerDept)} &bull; Year ${escHtml(headerYear)}${headerSection ? ' &bull; Sec ' + escHtml(headerSection) : ''}</p>
                     </div>
                     <span class="status-badge ${bdg(topStatus)}">${escHtml(topStatus)}</span>
                 </div>
                 <div class="card-body">
                     <p><strong>OD #:</strong> ${window.formatOdId ? window.formatOdId(od.odId) : od.odId}</p>
+                    ${od.isGroupOd ? `<p><strong>Applied By:</strong> ${escHtml(applicant.name || 'Unknown Student')}${applicant.reg ? ` (${escHtml(applicant.reg)})` : ''}</p>` : ''}
                     <p><strong>Event:</strong> ${od.event || ''}</p>
                     <p><strong>College:</strong> ${od.collegeIndustry || ''}</p>
                     <p><strong>Dates:</strong> ${fmtDate(od.fromDate)} → ${fmtDate(od.toDate)} &nbsp;|&nbsp; <strong>Days:</strong> ${od.numberOfDays || ''}</p>
@@ -1957,8 +2100,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                                     : 'This OD is already ongoing — acknowledgement window is closed.';
                                 return `<p class="od-ongoing-lock-note">${msg}</p>`;
                             }
-                            return `<button class="btn-approve" onclick="acknowledgeOD(${od.odId},'Approved','${esc(od.studentName)}')">✓ Approve Acknowledgement</button>
-                    <button class="btn-reject"  onclick="acknowledgeOD(${od.odId},'Rejected','${esc(od.studentName)}')">✕ Reject Acknowledgement</button>`;
+                            return `<button class="btn-approve" onclick="acknowledgeOD(${od.odId},'Approved','${esc(applicant.name)}')">✓ Approve Acknowledgement</button>
+                    <button class="btn-reject"  onclick="acknowledgeOD(${od.odId},'Rejected','${esc(applicant.name)}')">✕ Reject Acknowledgement</button>`;
                         }
                         if (od.facultyStatus !== 'Pending') return '';
                         if (countdown.cls === 'od-countdown-ongoing' || countdown.cls === 'od-countdown-done') {
@@ -1975,8 +2118,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                             return `<p class="od-ongoing-lock-note">You've already decided for your class — waiting on another section's staff.</p>`;
                         }
                         const label = od.isGroupOd ? ' My Class' : '';
-                        return `<button class="btn-approve" onclick="approveOD(${od.odId},'${esc(od.studentName)}')">✓ Approve${label}</button>
-                    <button class="btn-reject"  onclick="rejectOD(${od.odId},'${esc(od.studentName)}')">✕ Reject${label}</button>`;
+                        const targetSummaryName = od.isGroupOd ? headerName : applicant.name;
+                        return `<button class="btn-approve" onclick="approveOD(${od.odId},'${esc(targetSummaryName)}')">✓ Approve${label}</button>
+                    <button class="btn-reject"  onclick="rejectOD(${od.odId},'${esc(targetSummaryName)}')">✕ Reject${label}</button>`;
                     })()}
                 </div>
             </div>`;
@@ -2011,11 +2155,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         const overallBadge = document.getElementById('odDetailOverallBadge');
         if (overallBadge) { overallBadge.className = `badge-${bdg(overall === 'approved' ? 'Approved' : overall === 'rejected' ? 'Rejected' : 'Pending')}`; overallBadge.textContent = overallLabel; }
 
-        setEl('odDetailStudent', od.studentName || '');
+        const applicant = getApplicantInfo(od);
+        setEl('odDetailStudent', od.isGroupOd ? `${applicant.name || '-'} (Applied By)` : (applicant.name || ''));
         const regEl = document.getElementById('odDetailRegNo');
         if (regEl) {
-            const r = od.registerNumber || '';
-            const n = od.studentName || '';
+            const r = applicant.reg || '';
+            const n = applicant.name || '';
             regEl.innerHTML = window.renderRegHover ? window.renderRegHover(r, n) : escHtml(r);
         }
         setEl('odDetailDeptSection', [od.department, od.section ? `Section ${od.section}` : ''].filter(Boolean).join(' • '));
@@ -2091,16 +2236,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             setEl('odDetailGroupName', od.groupName || '-');
             const membersDiv = document.getElementById('odDetailMembers');
             if (membersDiv) {
-                const members = (od.registerNumbers || '').split(',').map(r => r.trim()).filter(r => r);
-                membersDiv.innerHTML = members.length
-                    ? members.map(m => {
-                        const known = m.toLowerCase() === (od.registerNumber || '').toLowerCase()
-                            ? { name: od.studentName }
-                            : lookupStudent(m);
-                        const name = known?.name || '';
-                        const regHtml = window.renderRegHover ? window.renderRegHover(m, name) : escHtml(m);
-                        const label = name ? `${regHtml} — ${escHtml(name)}` : regHtml;
-                        return `<span data-reg="${escHtml(m)}">${label}</span>`;
+                const membersDetailed = getGroupMemberRecords(od);
+                membersDiv.innerHTML = membersDetailed.length
+                    ? membersDetailed.map(m => {
+                        const regHtml = window.renderRegHover ? window.renderRegHover(m.registerNumber, m.name || '') : escHtml(m.registerNumber);
+                        const meta = [m.department, m.category || 'UG', (m.year !== '' && m.year != null) ? `Yr ${m.year}` : '', m.section ? `Sec ${m.section}` : ''].filter(Boolean).join(' · ');
+                        const label = `${regHtml} — ${escHtml(m.name || 'Unknown Student')}${meta ? ` (${escHtml(meta)})` : ''}`;
+                        return `<span data-reg="${escHtml(m.registerNumber)}">${label}</span>`;
                     }).join('')
                     : '<span>No members listed</span>';
             }
@@ -2495,37 +2637,27 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         if (members.length === 0) return '';
 
+        const resolvedByReg = {};
+        getGroupMemberRecords(od).forEach(m => { resolvedByReg[m.registerNumber.toLowerCase()] = m; });
+
         const chips = members.map(reg => {
             const regLower = reg.toLowerCase();
             const isRejected = rejected.some(r => r.toLowerCase() === regLower);
             const isEcRejected = ecRejected.some(r => r.toLowerCase() === regLower);
             const ecInfo = ecAuditMap[reg.toUpperCase()] || ecAuditMap[reg] || null;
             const isApproved = !isRejected && !isEcRejected && approved.some(r => r.toLowerCase() === regLower);
-            const gmList = od.groupMembers || od.GroupMembers || [];
-            const gm = Array.isArray(gmList) ? gmList.find(m => (m.registerNumber || m.RegisterNumber || '').toLowerCase() === regLower) : null;
-            const known = regLower === (od.registerNumber || '').toLowerCase()
-                ? { name: od.studentName, department: od.department, section: od.section || od.Section || '', year: od.year ?? od.Year ?? '' }
-                : (gm || lookupStudent(reg));
+            const known = resolvedByReg[regLower] || lookupStudent(reg) || {};
 
-            const memberDept = regLower === (od.registerNumber || '').toLowerCase()
-                ? (od.department || '')
-                : (known?.department || '');
-            const memberSection = regLower === (od.registerNumber || '').toLowerCase()
-                ? (od.section || od.Section || '')
-                : (known?.section || '');
-            const memberYear = regLower === (od.registerNumber || '').toLowerCase()
-                ? (od.year ?? od.Year ?? '')
-                : (known?.year ?? '');
+            const memberDept = known.department || '';
+            const memberSection = known.section || '';
+            const memberYear = known.year ?? '';
 
-            const canManageAsClass = !isEcMode
-                && memberDept.trim().toLowerCase() === (dept || '').trim().toLowerCase()
-                && (!section || memberSection.trim().toLowerCase() === (section || '').trim().toLowerCase())
-                && (!year || !memberYear || String(memberYear) === String(year));
+            const canManageAsClass = !isEcMode && isMyClassMemberRecord({ department: memberDept, section: memberSection, year: memberYear });
             const canManageAsEc = isEcMode && od.hodStatus !== 'Approved' && !isEcRejected;
             const isClickable = canManageAsClass || canManageAsEc;
 
-            const classMeta = [memberDept, memberYear ? `Yr ${memberYear}` : '', memberSection ? `Sec ${memberSection}` : ''].filter(Boolean).join(' · ');
-            const label = `${reg}${known?.name ? ' — ' + known.name : ''}${classMeta ? ` (${classMeta})` : ''}`;
+            const classMeta = [memberDept, known.category || '', memberYear !== '' && memberYear != null ? `Yr ${memberYear}` : '', memberSection ? `Sec ${memberSection}` : ''].filter(Boolean).join(' · ');
+            const label = `${reg} — ${known.name || 'Unknown Student'}${classMeta ? ` (${classMeta})` : ''}`;
 
             const showRed = isRejected || isEcRejected;
             const stateColor = showRed ? '#ef4444' : isApproved ? '#10b981' : '#a5b4fc';
@@ -2612,7 +2744,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // ── Custom Themed Confirmation Modal ──────────────────────────────────────
     let lastModalRemarks = '';
-    function showConfirmModal({ title, message, icon = '❓', confirmText = 'Confirm', cancelText = 'Cancel', isDanger = false, isSuccess = false, showRemarks = false, remarksLabel = 'Remarks (Optional)', remarksPlaceholder = 'Enter optional remarks...' }) {
+    function showConfirmModal({ title, message, icon = '❓', confirmText = 'Confirm', cancelText = 'Cancel', isDanger = false, isSuccess = false, isWarning = false, details = [], showRemarks = false, remarksLabel = 'Remarks (Optional)', remarksPlaceholder = 'Enter optional remarks...' }) {
         return new Promise((resolve) => {
             lastModalRemarks = '';
             const overlay = document.getElementById('modalOverlay');
@@ -2639,8 +2771,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 
             const detailsEl = document.getElementById('modalDetails');
             if (detailsEl) {
-                detailsEl.innerHTML = '';
-                detailsEl.style.display = 'none';
+                if (Array.isArray(details) && details.length > 0) {
+                    detailsEl.innerHTML = details
+                        .filter(row => Array.isArray(row) && row.length >= 2)
+                        .map(([k, v]) => `<div class="md-row"><span>${escHtml(String(k))}</span><span>${escHtml(String(v ?? '-'))}</span></div>`)
+                        .join('');
+                    detailsEl.style.display = 'flex';
+                } else {
+                    detailsEl.innerHTML = '';
+                    detailsEl.style.display = 'none';
+                }
             }
 
             if (titleEl) titleEl.textContent = title;
@@ -2658,10 +2798,17 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             if (confirmBtn) {
                 confirmBtn.textContent = confirmText;
-                confirmBtn.style.background = isDanger ? '#ef4444' : (isSuccess ? '#10b981' : '');
-                confirmBtn.style.color = '#ffffff';
+                confirmBtn.style.background = '';
+                confirmBtn.style.color = '';
+                const stateCls = isDanger
+                    ? 'reject-confirm'
+                    : (isSuccess ? 'accept-confirm' : (isWarning ? 'override-confirm' : 'primary-confirm'));
+                confirmBtn.className = `modal-btn confirm ${stateCls}`;
             }
-            if (cancelBtn) cancelBtn.textContent = cancelText;
+            if (cancelBtn) {
+                cancelBtn.textContent = cancelText;
+                cancelBtn.className = 'modal-btn cancel';
+            }
 
             const onOverlayClick = (e) => {
                 if (e.target === overlay) {
@@ -2699,7 +2846,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     }
 
-    async function promptOverrideDialog(ecStatus, ecName, actionLabel) {
+    async function promptOverrideDialog(ecStatus, ecName, actionLabel, details = []) {
         if (ecStatus === 'Rejected') {
             return await showConfirmModal({
                 title: 'Event Coordinator Rejected Acknowledgement',
@@ -2708,6 +2855,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 confirmText: 'Yes, Forward to HOD',
                 cancelText: 'Cancel',
                 isDanger: true,
+                details,
                 showRemarks: true,
                 remarksLabel: 'Override Reason (Optional)',
                 remarksPlaceholder: 'Optional reason for overriding Event Coordinator rejection...'
@@ -2720,6 +2868,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             confirmText: 'Yes, Forward to HOD',
             cancelText: 'Wait for Event Coordinator',
             isDanger: false,
+            isWarning: true,
+            details,
             showRemarks: true,
             remarksLabel: 'Override Reason (Optional)',
             remarksPlaceholder: 'Optional reason for proceeding before Event Coordinator acknowledgement...'
@@ -2728,6 +2878,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     window.acknowledgeOD = async (odId, ackStatus, studentName) => {
         const isApprove = ackStatus === 'Approved';
+        const od = odsById[odId];
+        const details = od ? buildOdConfirmDetails(od, od.isGroupOd ? getGroupMemberRecords(od) : []) : [];
         const ok = await showConfirmModal({
             title: isApprove ? 'Approve Competition Acknowledgement?' : 'Reject Competition Acknowledgement?',
             message: isApprove
@@ -2738,6 +2890,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             cancelText: 'Cancel',
             isDanger: !isApprove,
             isSuccess: isApprove,
+            details,
             showRemarks: true,
             remarksLabel: 'Acknowledgement Remarks (Optional)',
             remarksPlaceholder: 'Optional notes for Class Staff / record...'
@@ -2766,37 +2919,55 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     window.approveOD = async (odId, name) => {
         const od = odsById[odId];
+        const targetMembers = od?.isGroupOd ? getGroupMemberRecords(od).filter(isMyClassMemberRecord) : [];
+        const details = od ? buildOdConfirmDetails(od, targetMembers) : [];
+        const displayName = (od?.isGroupOd && targetMembers.length > 0)
+            ? targetMembers.map(m => m.name || m.registerNumber).join(', ')
+            : (name || od?.studentName || 'this student');
+
         if (od && od.requiresEventCoordinatorAck && (od.eventCoordinatorStatus === 'Pending' || od.eventCoordinatorStatus === 'Rejected')) {
-            const ok = await promptOverrideDialog(od.eventCoordinatorStatus, od.eventCoordinatorName, 'Approved');
+            const ok = await promptOverrideDialog(od.eventCoordinatorStatus, od.eventCoordinatorName, 'Approved', details);
             if (ok) await updateStatus(odId, 'Approved', true, lastModalRemarks);
             return;
         }
         const ok = await showConfirmModal({
-            title: 'Approve OD?',
-            message: `Are you sure you want to approve the OD request for ${name || 'this student'}?`,
+            title: od?.isGroupOd ? 'Approve Group OD (My Class)?' : 'Approve OD?',
+            message: od?.isGroupOd
+                ? `Approve group OD participation for ${displayName}? Other section members remain unaffected.`
+                : `Are you sure you want to approve the OD request for ${displayName}?`,
             icon: '✅',
             confirmText: 'Approve',
             cancelText: 'Cancel',
             isDanger: false,
-            isSuccess: true
+            isSuccess: true,
+            details
         });
         if (ok) await updateStatus(odId, 'Approved', false, '');
     };
 
     window.rejectOD = async (odId, name) => {
         const od = odsById[odId];
+        const targetMembers = od?.isGroupOd ? getGroupMemberRecords(od).filter(isMyClassMemberRecord) : [];
+        const details = od ? buildOdConfirmDetails(od, targetMembers) : [];
+        const displayName = (od?.isGroupOd && targetMembers.length > 0)
+            ? targetMembers.map(m => m.name || m.registerNumber).join(', ')
+            : (name || od?.studentName || 'this student');
+
         if (od && od.requiresEventCoordinatorAck && od.eventCoordinatorStatus === 'Pending') {
-            const ok = await promptOverrideDialog('Pending', od.eventCoordinatorName, 'Rejected');
+            const ok = await promptOverrideDialog('Pending', od.eventCoordinatorName, 'Rejected', details);
             if (ok) await updateStatus(odId, 'Rejected', true, lastModalRemarks);
             return;
         }
         const ok = await showConfirmModal({
-            title: 'Reject OD?',
-            message: `Are you sure you want to reject the OD request for ${name || 'this student'}?`,
+            title: od?.isGroupOd ? 'Reject Group OD (My Class)?' : 'Reject OD?',
+            message: od?.isGroupOd
+                ? `Reject group OD participation for ${displayName}? Other section members remain unaffected.`
+                : `Are you sure you want to reject the OD request for ${displayName}?`,
             icon: '⚠️',
             confirmText: 'Reject',
             cancelText: 'Cancel',
-            isDanger: true
+            isDanger: true,
+            details
         });
         if (ok) await updateStatus(odId, 'Rejected', false, '');
     };
@@ -2900,13 +3071,29 @@ document.addEventListener('DOMContentLoaded', async () => {
     };
 
     window.rejectMember = async (odId, reg) => {
+        const od = odsById[odId];
+        const member = od
+            ? getGroupMemberRecords(od).find(m => m.registerNumber.toLowerCase() === (reg || '').trim().toLowerCase())
+            : null;
+        const resolvedMember = member || {
+            registerNumber: reg,
+            name: lookupStudent(reg)?.name || '',
+            department: lookupStudent(reg)?.department || '',
+            category: lookupStudent(reg)?.category || 'UG',
+            year: lookupStudent(reg)?.year ?? '',
+            section: lookupStudent(reg)?.section || ''
+        };
+        const details = od ? buildOdConfirmDetails(od, [resolvedMember]) : [];
+        const memberLabel = resolvedMember.name ? `${resolvedMember.name} (${reg})` : reg;
+
         const ok = await showConfirmModal({
             title: 'Reject Group Member?',
-            message: `Are you sure you want to reject register number ${reg} from this group OD?`,
+            message: `Are you sure you want to reject ${memberLabel} from this group OD?`,
             icon: '⚠️',
             confirmText: 'Reject Member',
             cancelText: 'Cancel',
-            isDanger: true
+            isDanger: true,
+            details
         });
         if (!ok) return;
         try {

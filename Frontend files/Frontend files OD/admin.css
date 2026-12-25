@@ -552,6 +552,7 @@ button.admin-logout-link:hover { background: rgba(239,68,68,0.18); }
 .btn-secondary:hover { background: rgba(255,255,255,0.1); }
 .btn-danger { background: linear-gradient(135deg, #ef4444, #dc2626); color: white; }
 .btn-danger:hover { transform: translateY(-1px); box-shadow: 0 6px 16px rgba(239,68,68,0.35); }
+.btn-danger:disabled { opacity: 0.48; cursor: not-allowed; box-shadow: none; transform: none; }
 
 /* ── List / table ── */
 .list-card-header {
@@ -639,10 +640,99 @@ select option {
     border-radius: var(--radius-xl);
     padding: 26px;
     text-align: center;
+    box-sizing: border-box;
 }
 .modal-box h3 { margin: 0 0 8px; color: white; font-size: 1.05rem; }
 .modal-box p { margin: 0 0 20px; color: var(--surface-400); font-size: 0.85rem; }
-.modal-box-actions { display: flex; gap: 10px; }
+.modal-box-actions { display: flex; gap: 10px; align-items: stretch; }
+.modal-box-actions button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    min-height: 42px;
+    line-height: 1.25;
+    box-sizing: border-box;
+}
+
+.bulk-clear-modal-box {
+    max-width: 460px;
+    width: 92%;
+    text-align: left;
+    max-height: 90vh;
+    overflow-y: auto;
+}
+.bulk-clear-title {
+    color: #f87171;
+    margin: 0 0 8px;
+}
+.bulk-clear-desc {
+    margin: 6px 0 14px;
+    line-height: 1.5;
+}
+.bulk-clear-form-row {
+    margin-bottom: 16px;
+}
+.bulk-clear-phrase-label {
+    font-size: 0.82rem;
+    font-weight: 600;
+    display: block;
+    margin-bottom: 8px;
+    color: #cbd5e1;
+    line-height: 1.4;
+}
+.bulk-clear-phrase-label code {
+    display: inline-block;
+    background: rgba(239, 68, 68, 0.14);
+    color: #fca5a5;
+    padding: 2px 6px;
+    border-radius: 5px;
+    border: 1px solid rgba(239, 68, 68, 0.28);
+    font-size: 0.79rem;
+    word-break: break-word;
+}
+.bulk-clear-input {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: 10px 12px;
+    box-sizing: border-box;
+    border-radius: var(--radius-md);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(15, 23, 42, 0.75);
+    color: #f8fafc;
+    font-size: 0.9rem;
+    font-family: var(--font-family);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+}
+.bulk-clear-input::placeholder {
+    color: #64748b;
+    opacity: 1;
+}
+.bulk-clear-input:focus {
+    outline: none;
+    border-color: #ef4444;
+    background: rgba(15, 23, 42, 0.92);
+    box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.22);
+}
+
+@media (max-width: 480px) {
+    .bulk-clear-modal-box {
+        width: calc(100% - 24px);
+        padding: 18px 16px;
+    }
+    .modal-box-actions {
+        flex-direction: column;
+        gap: 10px;
+    }
+    .modal-box-actions button {
+        width: 100%;
+        flex: none;
+        min-height: 44px;
+    }
+}
 
 /* ── User Form Modal Dialogs ── */
 .user-form-modal-box {
@@ -1275,6 +1365,34 @@ button#btnResetHod:hover {
 }
 [data-theme="light"] .modal-box h3 { color: #0f172a !important; }
 [data-theme="light"] .modal-box p { color: #475569 !important; }
+[data-theme="light"] .bulk-clear-title { color: #dc2626 !important; }
+[data-theme="light"] .bulk-clear-phrase-label { color: #334155 !important; }
+[data-theme="light"] .bulk-clear-phrase-label code {
+    background: #fee2e2;
+    color: #b91c1c;
+    border-color: #fca5a5;
+}
+[data-theme="light"] .bulk-clear-input {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border: 1.5px solid #cbd5e1 !important;
+}
+[data-theme="light"] .bulk-clear-input::placeholder {
+    color: #94a3b8 !important;
+}
+[data-theme="light"] .bulk-clear-input:focus {
+    border-color: #dc2626 !important;
+    box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.16) !important;
+}
+[data-theme="light"] .modal-box-actions .btn-secondary {
+    background: #f1f5f9 !important;
+    border: 1px solid #cbd5e1 !important;
+    color: #334155 !important;
+}
+[data-theme="light"] .modal-box-actions .btn-secondary:hover {
+    background: #e2e8f0 !important;
+    color: #0f172a !important;
+}
 [data-theme="light"] .theme-toggle-btn {
     background: #ffffff !important;
     border: 1.5px solid #6366f1 !important;

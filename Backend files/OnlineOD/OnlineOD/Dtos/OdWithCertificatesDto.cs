@@ -12,6 +12,8 @@ namespace OnlineOD.Dtos
         public int StudentId { get; set; }
         public string? StudentName { get; set; }
         public string? registerNumber { get; set; }
+        public string? AppliedByName { get; set; }
+        public string? AppliedByRegisterNumber { get; set; }
         public string? department { get; set; }
         public string? Section { get; set; }
         public string? FromDate { get; set; }
@@ -79,6 +81,7 @@ namespace OnlineOD.Dtos
 
     public class GroupMemberSummaryDto
     {
+        public int? StudentId { get; set; }
         public string RegisterNumber { get; set; } = string.Empty;
         public string? Name { get; set; }
         public string? Department { get; set; }

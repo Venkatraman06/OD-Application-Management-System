@@ -26,9 +26,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const loginForm = document.getElementById('loginForm');
     const togglePasswordBtn = document.getElementById('togglePassword');
     const loginButton = document.getElementById('loginButton');
+    let isLoggingIn = false;
 
     togglePasswordBtn.addEventListener('click', (e) => {
         e.preventDefault();
+        if (passwordInput.disabled || togglePasswordBtn.disabled) return;
         const isPassword = passwordInput.type === 'password';
         passwordInput.type = isPassword ? 'text' : 'password';
         const eyeOpen = togglePasswordBtn.querySelector('.eye-open');
@@ -499,6 +501,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     loginForm.addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (isLoggingIn) return;
         clearError('rollno');
         clearError('password');
 
@@ -514,8 +517,20 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
+        isLoggingIn = true;
         setLoading(true);
-        await loginChain(rollNumber, password);
+        let loginSucceeded = false;
+        try {
+            loginSucceeded = await loginChain(rollNumber, password);
+        } catch (err) {
+            console.error(err);
+            showToast('error', 'Network error while signing in. Please try again.');
+        } finally {
+            if (!loginSucceeded) {
+                isLoggingIn = false;
+                setLoading(false);
+            }
+        }
     });
 
     async function loginChain(identifier, password) {
@@ -547,13 +562,12 @@ document.addEventListener('DOMContentLoaded', () => {
             else localStorage.removeItem('userDob');
             showToast('success', 'Student login successful!');
             setTimeout(() => window.location.href = 'student.html', 200);
-            return;
+            return true;
         }
 
         if (studentResult.error && studentResult.status === 403) {
             showToast('error', studentResult.error);
-            setLoading(false);
-            return;
+            return false;
         }
 
         if (facultyResult.success) {
@@ -575,13 +589,12 @@ document.addEventListener('DOMContentLoaded', () => {
             localStorage.setItem('staffCompetitionTypeName', facultyResult.data.competitionTypeName || '');
             showToast('success', 'Faculty login successful!');
             setTimeout(() => window.location.href = 'teacher.html', 200);
-            return;
+            return true;
         }
 
         if (facultyResult.error && facultyResult.status === 403) {
             showToast('error', facultyResult.error);
-            setLoading(false);
-            return;
+            return false;
         }
 
         if (hodResult.success) {
@@ -596,17 +609,20 @@ document.addEventListener('DOMContentLoaded', () => {
             localStorage.setItem('userCategory', hodResult.data.category || 'UG');
             showToast('success', 'HOD login successful!');
             setTimeout(() => window.location.href = 'hod.html', 200);
-            return;
+            return true;
         }
 
         if (hodResult.error && hodResult.status === 403) {
             showToast('error', hodResult.error);
-            setLoading(false);
-            return;
+            return false;
         }
 
-        showToast('error', 'Invalid credentials');
-        setLoading(false);
+        if (studentResult.networkError && facultyResult.networkError && hodResult.networkError) {
+            showToast('error', 'Unable to connect to server. Please try again.');
+        } else {
+            showToast('error', 'Invalid credentials');
+        }
+        return false;
     }
 
     async function tryLogin(url, body) {
@@ -624,7 +640,7 @@ document.addEventListener('DOMContentLoaded', () => {
             return { success: false, data: null, error: errData.message || null, status: response.status };
         } catch (err) {
             console.error('Login error:', err);
-            return { success: false, data: null, error: null, status: 0 };
+            return { success: false, data: null, error: null, status: 0, networkError: true };
         }
     }
 
@@ -645,9 +661,16 @@ document.addEventListener('DOMContentLoaded', () => {
     function setLoading(on) {
         const btnText = loginButton.querySelector('.btn-text');
         const btnLoader = loginButton.querySelector('.btn-loader');
-        if (btnText) btnText.style.display = on ? 'none' : 'block';
-        if (btnLoader) btnLoader.style.display = on ? 'block' : 'none';
+        if (btnText) {
+            btnText.textContent = on ? 'Signing in...' : 'Sign In';
+            btnText.style.display = 'flex';
+        }
+        if (btnLoader) btnLoader.style.display = on ? 'flex' : 'none';
+        if (rollNumberInput) rollNumberInput.disabled = on;
+        if (passwordInput) passwordInput.disabled = on;
+        if (togglePasswordBtn) togglePasswordBtn.disabled = on;
         loginButton.disabled = on;
+        loginForm.setAttribute('aria-busy', on ? 'true' : 'false');
     }
 
     function showToast(type, message) {

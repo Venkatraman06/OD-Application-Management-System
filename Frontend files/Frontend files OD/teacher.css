@@ -910,6 +910,9 @@ body {
     padding: 32px;
     max-width: 420px;
     width: 90%;
+    max-height: 90vh;
+    overflow-y: auto;
+    box-sizing: border-box;
     text-align: center;
     transform: scale(0.9) translateY(20px);
     transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
@@ -957,59 +960,108 @@ body {
 }
 
 .modal-details {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
     text-align: left;
-    padding: 14px 18px;
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    padding: 10px 14px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.09);
     border-radius: var(--radius-md);
-    margin-bottom: 24px;
-    font-size: 0.85rem;
+    margin-bottom: 14px;
+    max-height: 210px;
+    overflow-y: auto;
+    font-size: 0.82rem;
+    box-sizing: border-box;
 }
 
 .modal-details .md-row {
     display: flex;
     justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
     padding: 5px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.modal-details .md-row:last-child {
+    border-bottom: none;
 }
 
 .modal-details .md-row span:first-child {
-    color: var(--surface-500);
+    color: var(--surface-400, #94a3b8);
+    flex-shrink: 0;
+    font-weight: 500;
 }
 
 .modal-details .md-row span:last-child {
-    color: white;
+    color: #f8fafc;
     font-weight: 600;
+    text-align: right;
+    word-break: break-word;
+    overflow-wrap: anywhere;
 }
 
 .modal-actions {
     display: flex;
+    align-items: stretch;
     gap: 12px;
+    width: 100%;
+    margin-top: 6px;
 }
 
 .modal-btn {
-    flex: 1;
-    padding: 12px 20px;
-    border: none;
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 11px 16px;
+    border: 1px solid transparent;
     border-radius: var(--radius-md);
     font-family: var(--font-family);
-    font-size: 0.9rem;
+    font-size: 0.88rem;
     font-weight: 600;
+    line-height: 1.25;
+    white-space: normal;
     cursor: pointer;
-    transition: all 0.3s ease;
+    box-sizing: border-box;
+    transition: all 0.25s ease;
 }
 
 .modal-btn.cancel {
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    color: var(--surface-300);
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: var(--surface-300, #cbd5e1);
 }
 
 .modal-btn.cancel:hover {
-    background: rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.13);
+    color: #ffffff;
 }
 
 .modal-btn.confirm {
-    color: white;
+    background: linear-gradient(135deg, #4f46e5, #6366f1);
+    color: #ffffff;
+    box-shadow: 0 4px 16px rgba(99, 102, 241, 0.3);
+}
+
+.modal-btn.confirm:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 20px rgba(99, 102, 241, 0.4);
+}
+
+.modal-btn.confirm.override-confirm {
+    background: linear-gradient(135deg, #d97706, #f59e0b);
+    color: #ffffff;
+    box-shadow: 0 4px 16px rgba(245, 158, 11, 0.3);
+}
+
+.modal-btn.confirm.override-confirm:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 20px rgba(245, 158, 11, 0.42);
 }
 
 .modal-btn.confirm.accept-confirm {
@@ -4249,12 +4301,15 @@ input:checked + .switch-slider:before {
     box-shadow: 0 4px 12px rgba(79, 70, 229, 0.25) !important;
 }
 
-/* â”€â”€ confirm-modal-card: Clean confirmation dialog styling â”€â”€ */
+/* ── confirm-modal-card: Clean confirmation dialog styling ── */
 .confirm-modal-card {
     position: relative;
-    max-width: 440px;
-    width: 90%;
-    padding: 28px 24px;
+    max-width: 460px;
+    width: 92%;
+    max-height: 90vh;
+    overflow-y: auto;
+    box-sizing: border-box;
+    padding: 28px 24px 24px;
     border-radius: 16px;
     text-align: center;
 }
@@ -4277,7 +4332,8 @@ input:checked + .switch-slider:before {
 
 .confirm-modal-card h3#modalTitle {
     margin-top: 0;
-    margin-bottom: 12px;
+    margin-bottom: 10px;
+    padding: 0 24px;
     font-size: 1.15rem;
     font-weight: 700;
     color: var(--text-primary, #f8fafc);
@@ -4286,15 +4342,19 @@ input:checked + .switch-slider:before {
 .confirm-modal-card p#modalMessage {
     white-space: pre-line;
     line-height: 1.55;
-    font-size: 0.92rem;
-    margin-bottom: 22px;
+    font-size: 0.9rem;
+    margin-bottom: 18px;
     color: var(--text-secondary, #cbd5e1);
+}
+
+.confirm-modal-card .modal-remarks-wrap {
+    margin: 4px 0 18px;
 }
 
 [data-theme="light"] .confirm-modal-card {
     background: #ffffff !important;
     color: #0f172a !important;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12) !important;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.14) !important;
     border: 1px solid #e2e8f0 !important;
 }
 
@@ -4304,6 +4364,94 @@ input:checked + .switch-slider:before {
 
 [data-theme="light"] .confirm-modal-card p#modalMessage {
     color: #475569 !important;
+}
+
+[data-theme="light"] .modal-details {
+    background: #f8fafc;
+    border-color: #e2e8f0;
+}
+
+[data-theme="light"] .modal-details .md-row {
+    border-bottom-color: #e2e8f0;
+}
+
+[data-theme="light"] .modal-details .md-row span:first-child {
+    color: #475569;
+}
+
+[data-theme="light"] .modal-details .md-row span:last-child {
+    color: #0f172a;
+}
+
+[data-theme="light"] .modal-btn.cancel {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+
+[data-theme="light"] .modal-btn.cancel:hover {
+    background: #e2e8f0;
+    color: #0f172a;
+}
+
+@media (max-width: 480px) {
+    .confirm-modal-card {
+        width: calc(100% - 24px);
+        max-width: 100%;
+        padding: 18px 14px 16px;
+    }
+
+    .confirm-modal-card .modal-icon {
+        width: 42px;
+        height: 42px;
+        margin-bottom: 10px;
+        font-size: 1.15rem;
+    }
+
+    .confirm-modal-card h3#modalTitle {
+        font-size: 1.02rem;
+        padding: 0 22px;
+        margin-bottom: 6px;
+    }
+
+    .confirm-modal-card p#modalMessage {
+        font-size: 0.85rem;
+        line-height: 1.42;
+        margin-bottom: 12px;
+    }
+
+    .confirm-modal-card .modal-details {
+        max-height: 155px;
+        padding: 8px 10px;
+        margin-bottom: 10px;
+        font-size: 0.78rem;
+    }
+
+    .confirm-modal-card .modal-remarks-wrap {
+        margin: 2px 0 12px;
+    }
+
+    .modal-actions {
+        flex-direction: column;
+        gap: 8px;
+        margin-top: 4px;
+    }
+
+    .modal-actions .modal-btn {
+        width: 100%;
+        flex: none;
+        min-height: 42px;
+        padding: 10px 14px;
+    }
+
+    .modal-details .md-row {
+        flex-direction: column;
+        gap: 2px;
+    }
+
+    .modal-details .md-row span:last-child {
+        text-align: left;
+    }
 }
 /* â”€â”€ Dropdown option theme fixes for Staff page â”€â”€ */
 select option,

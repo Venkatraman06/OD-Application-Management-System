@@ -78,8 +78,11 @@ document.addEventListener('DOMContentLoaded', () => {
         showGate();
     }
 
+    let isAdminLoggingIn = false;
+
     loginForm?.addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (isAdminLoggingIn) return;
         const adminId  = adminIdInput.value.trim();
         const password = pwdInput.value;
 
@@ -88,9 +91,13 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
+        isAdminLoggingIn = true;
+        adminIdInput.disabled = true;
+        pwdInput.disabled = true;
         gateBtn.disabled    = true;
-        gateBtn.textContent = 'Signing in…';
+        gateBtn.textContent = 'Signing in...';
         gateError.textContent = '';
+        loginForm.setAttribute('aria-busy', 'true');
 
         try {
             const res = await fetch(`${API_BASE}/api/Admin/login`, {
@@ -123,8 +130,12 @@ document.addEventListener('DOMContentLoaded', () => {
             console.error(err);
             gateError.textContent = 'Network error — could not connect to server.';
         } finally {
+            isAdminLoggingIn = false;
+            adminIdInput.disabled = false;
+            pwdInput.disabled = false;
             gateBtn.disabled    = false;
             gateBtn.textContent = 'Sign In';
+            loginForm.setAttribute('aria-busy', 'false');
         }
     });
 });

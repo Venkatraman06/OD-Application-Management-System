@@ -2106,6 +2106,7 @@ namespace OnlineOD.Service
 
             var studentYears = studentRows.GroupBy(s => s.StudentId).ToDictionary(g => g.Key, g => g.First().Year);
             var studentCats = studentRows.GroupBy(s => s.StudentId).ToDictionary(g => g.Key, g => g.First().Category ?? "UG");
+            var studentById = studentRows.GroupBy(s => s.StudentId).ToDictionary(g => g.Key, g => g.First());
             var studentByReg = studentRows
                 .Where(s => !string.IsNullOrWhiteSpace(s.RegisterNumber))
                 .GroupBy(s => s.RegisterNumber.Trim().ToLower())
@@ -2163,6 +2164,7 @@ namespace OnlineOD.Service
                         {
                             groupMemberSummaries.Add(new GroupMemberSummaryDto
                             {
+                                StudentId = ms.StudentId,
                                 RegisterNumber = ms.RegisterNumber,
                                 Name = ms.Name,
                                 Department = ms.Department,
@@ -2175,6 +2177,7 @@ namespace OnlineOD.Service
                         {
                             groupMemberSummaries.Add(new GroupMemberSummaryDto
                             {
+                                StudentId = null,
                                 RegisterNumber = reg
                             });
                         }
@@ -2196,12 +2199,16 @@ namespace OnlineOD.Service
                     }
                 }
 
+                studentById.TryGetValue(od.StudentId, out var applicantRow);
+
                 return new OdWithCertificatesDto
                 {
                     OdId = od.OdId,
                     StudentId = od.StudentId,
-                    StudentName = od.StudentName,
-                    registerNumber = od.registerNumber,
+                    StudentName = applicantRow?.Name ?? od.StudentName,
+                    registerNumber = applicantRow?.RegisterNumber ?? od.registerNumber,
+                    AppliedByName = applicantRow?.Name ?? od.StudentName,
+                    AppliedByRegisterNumber = applicantRow?.RegisterNumber ?? od.registerNumber,
                     department = od.department,
                     Section = od.Section,
                     FromDate = od.FromDate,

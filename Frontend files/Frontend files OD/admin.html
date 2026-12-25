@@ -1302,12 +1302,12 @@
 
 <!-- Bulk Clear All Confirmation Modal -->
 <div class="modal-overlay" id="bulkClearConfirmOverlay">
-    <div class="modal-box" style="max-width:460px;text-align:left;">
-        <h3 id="bulkClearTitle" style="color:#f87171;">Clear All Records?</h3>
-        <p id="bulkClearDesc" style="margin:8px 0 12px;line-height:1.5;">This action permanently removes all selected records and cannot be undone.</p>
-        <div class="form-row" style="margin-bottom:14px;">
-            <label for="bulkClearPhraseInput" id="bulkClearPhraseLabel" style="font-size:0.82rem;font-weight:600;display:block;margin-bottom:6px;">Type the confirmation phrase to proceed:</label>
-            <input type="text" id="bulkClearPhraseInput" autocomplete="off" style="width:100%;box-sizing:border-box;">
+    <div class="modal-box bulk-clear-modal-box">
+        <h3 id="bulkClearTitle" class="bulk-clear-title">Clear All Records?</h3>
+        <p id="bulkClearDesc" class="bulk-clear-desc">This action permanently removes all selected records and cannot be undone.</p>
+        <div class="form-row bulk-clear-form-row">
+            <label for="bulkClearPhraseInput" id="bulkClearPhraseLabel" class="bulk-clear-phrase-label">Type the confirmation phrase to proceed:</label>
+            <input type="text" id="bulkClearPhraseInput" class="bulk-clear-input" autocomplete="off">
         </div>
         <div class="modal-box-actions">
             <button type="button" class="btn-secondary" id="bulkClearCancelBtn">Cancel</button>
