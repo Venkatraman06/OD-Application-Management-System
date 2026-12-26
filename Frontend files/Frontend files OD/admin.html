@@ -151,6 +151,10 @@
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
                             Event Type
                         </button>
+                                            <button class="admin-nav-child" data-tab="settings" data-settings-subtab="formTemplate">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                            Form Template
+                        </button>
                     </div>
                 </div>
 
@@ -891,7 +895,107 @@
                     </div>
                 </div>
             </div>
+
+            <!-- Settings Subtab 5: Form Template Management -->
+            <div id="subtabViewSettingsFormTemplate" style="display:none;">
+                <div class="admin-card" style="margin-bottom:20px;">
+                    <div class="list-card-header" style="margin-bottom:10px;">
+                        <div>
+                            <h2 style="margin:0;">OD Print Form Templates</h2>
+                            <p style="margin:4px 0 0;font-size:0.84rem;color:var(--surface-400);">
+                                Customize the college header branding and footer college name for printed OD reports. The central OD table and signature sections remain standard.
+                            </p>
+                        </div>
+                        <button type="button" class="btn-primary" id="openAddTemplateBtn" style="flex:none;white-space:nowrap;">
+                            + Add New Template
+                        </button>
+                    </div>
+                    <div id="formTemplateListAlert" class="form-inline-alert" role="alert"></div>
+                    <div id="formTemplatesList" class="form-templates-list">
+                        <div class="table-empty" style="padding:24px;">Loading form templates...</div>
+                    </div>
+                </div>
+
+                <!-- Add / Edit Custom Form Template Card -->
+                <div class="admin-card" id="formTemplateEditorCard" style="display:none;">
+                    <div class="list-card-header" style="margin-bottom:14px;">
+                        <div>
+                            <h2 id="formTemplateFormTitle" style="margin:0;">Add New Form Template</h2>
+                            <p style="margin:4px 0 0;font-size:0.82rem;color:var(--surface-400);">
+                                Upload left and right header logos (vertical stacking), enter College Name &amp; Address, preview the A4 layout, then save.
+                            </p>
+                        </div>
+                    </div>
+                    <div id="formTemplateFormAlert" class="form-inline-alert" role="alert"></div>
+                    <form id="formTemplateForm" class="admin-form" novalidate>
+                        <input type="hidden" id="tplEditingId" value="">
+                        <div class="form-row two-col">
+                            <div>
+                                <label for="tplTemplateName">Template Name</label>
+                                <input type="text" id="tplTemplateName" maxlength="150" required placeholder="e.g. Main Campus Letterhead">
+                            </div>
+                            <div>
+                                <label for="tplCollegeName">College Name <span style="font-weight:400;text-transform:none;">(Header Line 1 &amp; Footer)</span></label>
+                                <input type="text" id="tplCollegeName" maxlength="250" required placeholder="e.g. ABC College of Arts and Science (Autonomous)">
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <label for="tplCollegeAddress">College Address <span style="font-weight:400;text-transform:none;">(Header Line 2)</span></label>
+                            <textarea id="tplCollegeAddress" class="tpl-address-textarea" rows="3" maxlength="600" placeholder="Affiliated details, city, pin code, accreditation info..."></textarea>
+                        </div>
+                        <div class="tpl-logos-columns">
+                            <div class="tpl-logo-side-box">
+                                <div class="tpl-logo-side-header">
+                                    <div>
+                                        <label style="margin:0;">Left-Side Logos</label>
+                                        <small class="tpl-logo-hint">Printed vertically (top to bottom) on the left of the header.</small>
+                                    </div>
+                                    <button type="button" class="btn-secondary tpl-add-logo-btn" id="tplAddLeftLogoBtn">+ Add Logo</button>
+                                </div>
+                                <div id="tplLeftLogosList" class="logo-slots-list"></div>
+                            </div>
+                            <div class="tpl-logo-side-box">
+                                <div class="tpl-logo-side-header">
+                                    <div>
+                                        <label style="margin:0;">Right-Side Logos</label>
+                                        <small class="tpl-logo-hint">Printed vertically (top to bottom) on the right of the header.</small>
+                                    </div>
+                                    <button type="button" class="btn-secondary tpl-add-logo-btn" id="tplAddRightLogoBtn">+ Add Logo</button>
+                                </div>
+                                <div id="tplRightLogosList" class="logo-slots-list"></div>
+                            </div>
+                        </div>
+                        <div class="form-row" style="margin-top:14px;">
+                            <label class="tpl-activate-check-label">
+                                <input type="checkbox" id="tplActivateOnSave" style="width:auto;margin-right:8px;">
+                                <span>Activate this template immediately after saving</span>
+                            </label>
+                        </div>
+                        <div class="form-actions tpl-editor-actions">
+                            <button type="button" class="btn-secondary" id="tplCancelBtn">Cancel</button>
+                            <button type="button" class="btn-secondary" id="tplPreviewBtn">Preview</button>
+                            <button type="submit" class="btn-primary" id="tplSaveBtn">Save Template</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
         </section>
+
+        <!-- Form Template Preview Modal (shares actual od_report.html A4 layout) -->
+        <div class="modal-overlay" id="formTemplatePreviewOverlay">
+            <div class="modal-box form-template-preview-box">
+                <div class="user-modal-header" style="margin-bottom:12px;">
+                    <div>
+                        <h3 id="tplPreviewModalTitle" style="margin:0;">OD Print Form Preview (A4)</h3>
+                        <small style="color:var(--surface-400);font-size:0.78rem;">Actual print form layout with sample OD data</small>
+                    </div>
+                    <button type="button" class="user-modal-close" id="tplPreviewCloseBtn" aria-label="Close preview">&times;</button>
+                </div>
+                <div class="tpl-preview-frame-wrap">
+                    <iframe id="formTemplatePreviewFrame" title="OD Report Template Preview"></iframe>
+                </div>
+            </div>
+        </div>
 
         <!-- Promotion Confirmation Modal -->
         <div class="modal-overlay" id="promoteConfirmOverlay">

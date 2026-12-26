@@ -2150,14 +2150,45 @@ namespace OnlineOD.Service
                 var groupMemberSummaries = new List<GroupMemberSummaryDto>();
                 if (od.IsGroupOd && !string.IsNullOrWhiteSpace(od.RegisterNumbers))
                 {
+                    var approved = ParseList(od.FacultyApprovedRegisterNumbers).Select(r => r.ToLower()).ToHashSet();
                     var rejected = ParseList(od.FacultyRejectedRegisterNumbers).Select(r => r.ToLower()).ToHashSet();
                     var hodAppr = ParseList(od.HodApprovedRegisterNumbers).Select(r => r.ToLower()).ToHashSet();
+                    var seenMemberRegs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
                     foreach (var reg in ParseList(od.RegisterNumbers))
                     {
-                        var rLower = reg.ToLower();
+                        var cleanReg = reg.Trim();
+                        if (string.IsNullOrEmpty(cleanReg) || !seenMemberRegs.Add(cleanReg))
+                            continue;
+
+                        var rLower = cleanReg.ToLower();
                         if (!rejected.Contains(rLower) || hodAppr.Contains(rLower))
                         {
                             memberRegs.Add(rLower);
+                        }
+
+                        string memberFacultyStatus;
+                        if (rejected.Contains(rLower))
+                        {
+                            memberFacultyStatus = "Rejected";
+                        }
+                        else if (approved.Contains(rLower))
+                        {
+                            memberFacultyStatus = "Approved";
+                        }
+                        else if (approved.Count == 0 && rejected.Count == 0 &&
+                                 string.Equals(od.FacultyStatus, "Approved", StringComparison.OrdinalIgnoreCase))
+                        {
+                            memberFacultyStatus = "Approved";
+                        }
+                        else if (approved.Count == 0 && rejected.Count == 0 &&
+                                 string.Equals(od.FacultyStatus, "Rejected", StringComparison.OrdinalIgnoreCase))
+                        {
+                            memberFacultyStatus = "Rejected";
+                        }
+                        else
+                        {
+                            memberFacultyStatus = "Pending";
                         }
 
                         if (studentByReg.TryGetValue(rLower, out var ms))
@@ -2170,7 +2201,8 @@ namespace OnlineOD.Service
                                 Department = ms.Department,
                                 Section = ms.Section,
                                 Year = ms.Year,
-                                Category = ms.Category ?? "UG"
+                                Category = ms.Category ?? "UG",
+                                FacultyStatus = memberFacultyStatus
                             });
                         }
                         else
@@ -2178,11 +2210,16 @@ namespace OnlineOD.Service
                             groupMemberSummaries.Add(new GroupMemberSummaryDto
                             {
                                 StudentId = null,
-                                RegisterNumber = reg
+                                RegisterNumber = cleanReg,
+                                FacultyStatus = memberFacultyStatus
                             });
                         }
                     }
                 }
+
+                var approvedGroupMemberSummaries = groupMemberSummaries
+                    .Where(m => string.Equals(m.FacultyStatus, "Approved", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
 
                 var odMissingList = new List<MissingCertificateDto>();
                 foreach (var reg in memberRegs)
@@ -2257,7 +2294,8 @@ namespace OnlineOD.Service
                     OriginalEndTime = od.OriginalEndTime,
                     Certificates = certsByOd.TryGetValue(od.OdId, out var cList) ? cList : new List<OdCertificate>(),
                     MissingPreviousCertificates = odMissingList,
-                    GroupMembers = groupMemberSummaries
+                    GroupMembers = groupMemberSummaries,
+                    ApprovedGroupMembers = approvedGroupMemberSummaries
                 };
             }).ToList();
         }

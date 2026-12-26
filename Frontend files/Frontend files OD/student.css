@@ -3215,3 +3215,140 @@ select.cert-text-input {
 [data-theme="light"] .refresh-btn:hover {
     background: #e0e7ff !important;
 }
+
+/* ── Group OD per-member approval statuses ── */
+.modal-members {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 8px !important;
+    margin-top: 6px !important;
+    width: 100% !important;
+}
+.member-status-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.member-status-item.member-approved {
+    border-color: rgba(16, 185, 129, 0.35);
+    background: rgba(16, 185, 129, 0.08);
+}
+.member-status-item.member-rejected {
+    border-color: rgba(239, 68, 68, 0.35);
+    background: rgba(239, 68, 68, 0.08);
+}
+.member-status-item.member-pending {
+    border-color: rgba(245, 158, 11, 0.3);
+    background: rgba(245, 158, 11, 0.07);
+}
+.member-status-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+.member-status-name {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: #f8fafc;
+}
+.member-applicant-tag {
+    font-style: normal;
+    font-size: 0.74rem;
+    font-weight: 500;
+    color: #a5b4fc;
+}
+.member-status-sub {
+    font-size: 0.76rem;
+    color: #94a3b8;
+    word-break: break-word;
+}
+.member-status-badge {
+    flex-shrink: 0;
+    font-size: 0.74rem !important;
+    padding: 3px 10px !important;
+}
+.card-group-member-statuses {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px dashed rgba(255, 255, 255, 0.1);
+}
+.group-member-status-heading {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #94a3b8;
+    margin-bottom: 6px;
+}
+.group-member-status-chips {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+.card-member-status-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12.5px;
+    padding: 5px 9px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+}
+.card-member-ident {
+    color: #cbd5e1;
+    min-width: 0;
+    word-break: break-word;
+}
+.card-member-ident strong { color: #f8fafc; }
+.card-member-ident small { color: #94a3b8; }
+.card-member-badge {
+    flex-shrink: 0;
+    font-size: 11px !important;
+    padding: 2px 9px !important;
+}
+[data-theme="light"] .member-status-item {
+    background: #f8fafc;
+    border-color: #e2e8f0;
+}
+[data-theme="light"] .member-status-item.member-approved {
+    background: #f0fdf4;
+    border-color: #bbf7d0;
+}
+[data-theme="light"] .member-status-item.member-rejected {
+    background: #fff1f2;
+    border-color: #fecdd3;
+}
+[data-theme="light"] .member-status-item.member-pending {
+    background: #fffbeb;
+    border-color: #fde68a;
+}
+[data-theme="light"] .member-status-name,
+[data-theme="light"] .card-member-ident strong {
+    color: #0f172a !important;
+}
+[data-theme="light"] .member-applicant-tag {
+    color: #4f46e5;
+}
+[data-theme="light"] .member-status-sub,
+[data-theme="light"] .group-member-status-heading,
+[data-theme="light"] .card-member-ident small {
+    color: #475569 !important;
+}
+[data-theme="light"] .card-group-member-statuses {
+    border-top-color: #e2e8f0 !important;
+}
+[data-theme="light"] .card-member-status-row {
+    background: #f8fafc;
+    border-color: #e2e8f0;
+}
+[data-theme="light"] .card-member-ident {
+    color: #334155;
+}

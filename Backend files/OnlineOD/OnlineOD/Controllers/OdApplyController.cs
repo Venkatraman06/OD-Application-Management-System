@@ -148,7 +148,8 @@ namespace OnlineOD.Controllers
                     return StatusCode(403, new { message = "You are not authorized to view OD applications outside of your department." });
             }
 
-            return Ok(od);
+            var enriched = (await _service.AttachCertificatesAsync(new List<OdApply> { od })).FirstOrDefault();
+            return Ok(enriched);
         }
 
         // GET /api/OdApply/Student-Od/{studentId}
@@ -167,7 +168,8 @@ namespace OnlineOD.Controllers
             }
 
             var ods = await _service.GetByStudentIdAsync(studentId);
-            return Ok(ods);
+            var enriched = await _service.AttachCertificatesAsync(ods);
+            return Ok(enriched);
         }
 
         // ── GET /api/OdApply/ByRegister/{registerNumber}

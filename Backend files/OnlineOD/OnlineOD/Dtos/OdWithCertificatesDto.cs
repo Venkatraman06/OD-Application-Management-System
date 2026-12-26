@@ -77,6 +77,7 @@ namespace OnlineOD.Dtos
         public List<OdCertificate> Certificates { get; set; } = new();
         public List<MissingCertificateDto> MissingPreviousCertificates { get; set; } = new();
         public List<GroupMemberSummaryDto> GroupMembers { get; set; } = new();
+        public List<GroupMemberSummaryDto> ApprovedGroupMembers { get; set; } = new();
     }
 
     public class GroupMemberSummaryDto
@@ -88,5 +89,6 @@ namespace OnlineOD.Dtos
         public string? Section { get; set; }
         public int? Year { get; set; }
         public string? Category { get; set; }
+        public string FacultyStatus { get; set; } = "Pending";
     }
 }

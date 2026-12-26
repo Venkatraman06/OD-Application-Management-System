@@ -28,6 +28,8 @@ namespace OnlineOD.Data
         public DbSet<SystemSetting> SystemSettings { get; set; }
         public DbSet<AcademicSemester> AcademicSemesters { get; set; }
         public DbSet<CompetitionType> CompetitionTypes { get; set; }
+        public DbSet<FormTemplate> FormTemplates { get; set; }
+        public DbSet<FormTemplateLogo> FormTemplateLogos { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -104,6 +106,15 @@ namespace OnlineOD.Data
 
             modelBuilder.Entity<WorkingDayOverride>()
                 .HasIndex(w => w.Year);
+
+            modelBuilder.Entity<FormTemplate>()
+                .HasMany(t => t.Logos)
+                .WithOne(l => l.FormTemplate)
+                .HasForeignKey(l => l.FormTemplateId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<FormTemplateLogo>()
+                .HasIndex(l => new { l.FormTemplateId, l.Side, l.DisplayOrder });
         }
     }
 }

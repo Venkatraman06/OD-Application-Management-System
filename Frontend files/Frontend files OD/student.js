@@ -1521,16 +1521,94 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (!isGroup) return rawStatus;
 
         const myRegNo = (localStorage.getItem('registerNumber') || '').trim().toLowerCase();
+        const gmList = od.GroupMembers ?? od.groupMembers;
+        if (Array.isArray(gmList) && gmList.length > 0) {
+            const mine = gmList.find(m => ((m.registerNumber ?? m.RegisterNumber ?? '').trim().toLowerCase()) === myRegNo);
+            if (mine && (mine.facultyStatus ?? mine.FacultyStatus)) {
+                return mine.facultyStatus ?? mine.FacultyStatus;
+            }
+        }
+
         const approved = (od.FacultyApprovedRegisterNumbers ?? od.facultyApprovedRegisterNumbers ?? '')
             .split(',').map(r => r.trim().toLowerCase()).filter(r => r);
         const rejected = (od.FacultyRejectedRegisterNumbers ?? od.facultyRejectedRegisterNumbers ?? '')
             .split(',').map(r => r.trim().toLowerCase()).filter(r => r);
-        const hodOverridden = (od.HodApprovedRegisterNumbers ?? od.hodApprovedRegisterNumbers ?? '')
-            .split(',').map(r => r.trim().toLowerCase()).filter(r => r);
 
+        if (rejected.includes(myRegNo)) return 'Rejected';
         if (approved.includes(myRegNo)) return 'Approved';
-        if (rejected.includes(myRegNo) && !hodOverridden.includes(myRegNo)) return 'Rejected';
+        if (approved.length === 0 && rejected.length === 0) {
+            if (rawStatus === 'Approved') return 'Approved';
+            if (rawStatus === 'Rejected') return 'Rejected';
+        }
         return 'Pending';
+    }
+
+    function resolveGroupMemberStatusRows(od) {
+        const isGroup = !!(od.IsGroupOd ?? od.isGroupOd);
+        if (!isGroup) return [];
+
+        const applicantReg = (od.AppliedByRegisterNumber ?? od.appliedByRegisterNumber ?? od.registerNumber ?? od.RegisterNumber ?? '').trim().toLowerCase();
+        const rawStatus = od.FacultyStatus ?? od.facultyStatus ?? 'Pending';
+        const gmList = od.GroupMembers ?? od.groupMembers;
+
+        const approved = (od.FacultyApprovedRegisterNumbers ?? od.facultyApprovedRegisterNumbers ?? '')
+            .split(',').map(r => r.trim().toLowerCase()).filter(Boolean);
+        const rejected = (od.FacultyRejectedRegisterNumbers ?? od.facultyRejectedRegisterNumbers ?? '')
+            .split(',').map(r => r.trim().toLowerCase()).filter(Boolean);
+
+        const inferStatus = (regLower) => {
+            if (rejected.includes(regLower)) return 'Rejected';
+            if (approved.includes(regLower)) return 'Approved';
+            if (approved.length === 0 && rejected.length === 0) {
+                if (rawStatus === 'Approved') return 'Approved';
+                if (rawStatus === 'Rejected') return 'Rejected';
+            }
+            return 'Pending';
+        };
+
+        if (Array.isArray(gmList) && gmList.length > 0) {
+            return gmList.map(m => {
+                const reg = (m.registerNumber ?? m.RegisterNumber ?? '').trim();
+                const regLower = reg.toLowerCase();
+                const name = (m.name ?? m.Name ?? '').trim() || studentNameLookup[regLower] || (window.lookupStudentName ? window.lookupStudentName(reg) : '') || 'Unknown Student';
+                const dept = (m.department ?? m.Department ?? '').trim();
+                const year = m.year ?? m.Year ?? '';
+                const sec = (m.section ?? m.Section ?? '').trim();
+                const classLabel = [dept, year ? `Yr ${year}` : '', sec ? `Sec ${sec}` : ''].filter(Boolean).join(' · ') || '-';
+                const status = (m.facultyStatus ?? m.FacultyStatus ?? '').trim() || inferStatus(regLower);
+                return {
+                    registerNumber: reg,
+                    name,
+                    classLabel,
+                    status,
+                    isApplicant: Boolean(applicantReg && regLower === applicantReg)
+                };
+            });
+        }
+
+        const regNumbersRaw = od.RegisterNumbers ?? od.registerNumbers ?? '';
+        const seen = new Set();
+        return regNumbersRaw.split(',').map(r => r.trim()).filter(r => {
+            if (!r) return false;
+            const k = r.toLowerCase();
+            if (seen.has(k)) return false;
+            seen.add(k);
+            return true;
+        }).map(reg => {
+            const regLower = reg.toLowerCase();
+            const isApplicant = Boolean(applicantReg && regLower === applicantReg);
+            const name = studentNameLookup[regLower] || (window.lookupStudentName ? window.lookupStudentName(reg) : '') || (isApplicant ? (od.StudentName ?? od.studentName ?? '') : '') || 'Unknown Student';
+            const classLabel = isApplicant
+                ? [od.department ?? od.Department ?? '', (od.Year ?? od.year) ? `Yr ${od.Year ?? od.year}` : '', (od.Section ?? od.section) ? `Sec ${od.Section ?? od.section}` : ''].filter(Boolean).join(' · ') || '-'
+                : '-';
+            return {
+                registerNumber: reg,
+                name,
+                classLabel,
+                status: inferStatus(regLower),
+                isApplicant
+            };
+        });
     }
 
     function openOdModal(od) {
@@ -1675,27 +1753,27 @@ document.addEventListener('DOMContentLoaded', async () => {
             hodBadge.textContent = hodStatus;
         }
 
-        // Group section — the rejected member's chip is shown in red so it's
-        // clear at a glance which member(s) faculty rejected from this group OD.
+        // Group section — shows every member's actual name, register number,
+        // Class/Year/Section, and independent Class Staff approval status
         const groupSection = document.getElementById('modalGroupSection');
         if (isGroup) {
             setEl('modalGroupName', groupName || '-');
             const membersDiv = document.getElementById('modalMembers');
             if (membersDiv) {
-                const members = regNumbersRaw
-                    .split(',')
-                    .map(r => r.trim())
-                    .filter(r => r.length > 0);
-                membersDiv.innerHTML = members.length
-                    ? members.map(m => {
-                        const isMemberRejected = facRejected.includes(m.toLowerCase()) && !hodOverridden.includes(m.toLowerCase());
-                        const isMemberApproved = !isMemberRejected && facApproved.includes(m.toLowerCase());
-                        const memberName = studentNameLookup[m.toLowerCase()] || (window.lookupStudentName ? window.lookupStudentName(m) : '');
-                        const regHtml = window.renderRegHover ? window.renderRegHover(m, memberName) : escapeHtml(m);
-                        const label = memberName ? `${regHtml} — ${escapeHtml(memberName)}` : regHtml;
-                        const cls = isMemberRejected ? 'member-rejected' : isMemberApproved ? 'member-approved' : '';
-                        const icon = isMemberRejected ? ' ✕' : isMemberApproved ? ' ✓' : '';
-                        return `<span class="${cls}" data-reg="${escapeHtml(m)}">${label}${icon}</span>`;
+                const memberRows = resolveGroupMemberStatusRows(od);
+                membersDiv.innerHTML = memberRows.length
+                    ? memberRows.map(m => {
+                        const regHtml = window.renderRegHover ? window.renderRegHover(m.registerNumber, m.name) : escapeHtml(m.registerNumber);
+                        const statusLower = m.status.toLowerCase();
+                        const badgeCls = statusLower === 'approved' ? 'badge-approved' : statusLower === 'rejected' ? 'badge-rejected' : 'badge-pending';
+                        const rowCls = statusLower === 'approved' ? 'member-approved' : statusLower === 'rejected' ? 'member-rejected' : 'member-pending';
+                        return `<div class="member-status-item ${rowCls}" data-reg="${escapeHtml(m.registerNumber)}">
+                            <div class="member-status-info">
+                                <span class="member-status-name">${escapeHtml(m.name)}${m.isApplicant ? ' <em class="member-applicant-tag">(Applicant)</em>' : ''}</span>
+                                <span class="member-status-sub">${regHtml} &bull; ${escapeHtml(m.classLabel)}</span>
+                            </div>
+                            <span class="member-status-badge ${badgeCls}">${escapeHtml(m.status)}</span>
+                        </div>`;
                     }).join('')
                     : '<span>No members listed</span>';
             }
@@ -2129,8 +2207,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         // creator's. Override with the currently logged-in viewer's own
         // section before handing the data to the report page.
         const odId = od.OdId ?? od.odId ?? '';
-        const actualSection = od.Section || od.section || localStorage.getItem('userSection') || '';
-        const odForReport = { ...od, Section: actualSection, section: actualSection };
+        const actualSection = localStorage.getItem('userSection') || od.Section || od.section || '';
+        const viewerRegNo = (localStorage.getItem('registerNumber') || '').trim();
+        const odForReport = { ...od, Section: actualSection, section: actualSection, ViewerRegisterNumber: viewerRegNo };
 
         // Save to storage so od_report.html can self-load reliably regardless of cross-window restrictions
         try {
@@ -2519,6 +2598,23 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const totalGroupMembersCount = isGroup ? (membersList.length || 1) : 1;
                 const missingCertBannerHtml = window.renderMissingCertWarningHtml ? window.renderMissingCertWarningHtml(missingCerts, isGroup, totalGroupMembersCount) : '';
 
+                const memberStatusRows = isGroup ? resolveGroupMemberStatusRows(od) : [];
+                const groupMembersStatusCardHtml = isGroup && memberStatusRows.length > 0
+                    ? `<div class="card-group-member-statuses">
+                        <div class="group-member-status-heading">Group Member Class Staff Status:</div>
+                        <div class="group-member-status-chips">
+                            ${memberStatusRows.map(m => {
+                                const sLower = m.status.toLowerCase();
+                                const bCls = sLower === 'approved' ? 'badge-approved' : sLower === 'rejected' ? 'badge-rejected' : 'badge-pending';
+                                return `<div class="card-member-status-row" data-reg="${escapeHtml(m.registerNumber)}">
+                                    <span class="card-member-ident"><strong>${escapeHtml(m.name)}</strong> (${escapeHtml(m.registerNumber)}) &middot; <small>${escapeHtml(m.classLabel)}</small></span>
+                                    <span class="${bCls} card-member-badge">${escapeHtml(m.status)}</span>
+                                </div>`;
+                            }).join('')}
+                        </div>
+                    </div>`
+                    : '';
+
                 return `
                 <div class="od-status-card" data-overall="${overall}" data-odid="${odId}">
                     ${missingCertBannerHtml}
@@ -2547,6 +2643,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                             <span class="badge-${bdg(hodStatus)}">${hodStatus}</span>
                         </div>
                     </div>
+                    ${groupMembersStatusCardHtml}
                     <div class="card-actions">
                         <button type="button" class="view-details-btn" data-odid="${odId}">View Details</button>
                         ${iAmRejected ? '' : `

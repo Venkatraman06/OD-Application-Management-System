@@ -282,7 +282,7 @@ function initAdminApp() {
 
     // ── Settings Sub-tab switcher ──
     function switchSettingsSubtab(subtab) {
-        ['prefix', 'colors', 'academic', 'eventType'].forEach(s => {
+        ['prefix', 'colors', 'academic', 'eventType', 'formTemplate'].forEach(s => {
             const cap = s.charAt(0).toUpperCase() + s.slice(1);
             const view = document.getElementById(`subtabViewSettings${cap}`);
             const btn  = document.getElementById(`subtabSettings${cap}`);
@@ -295,6 +295,8 @@ function initAdminApp() {
         if (subtab === 'academic') {
             loadAcademicSemesters();
             checkPromoteCount();
+        } else if (subtab === 'formTemplate') {
+            loadFormTemplates();
         } else if (subtab === 'eventType') {
             clearCompetitionTypesAlert();
             ensureCompetitionTypes();
@@ -304,6 +306,7 @@ function initAdminApp() {
     document.getElementById('subtabSettingsColors')?.addEventListener('click', () => switchSettingsSubtab('colors'));
     document.getElementById('subtabSettingsAcademic')?.addEventListener('click', () => switchSettingsSubtab('academic'));
     document.getElementById('subtabSettingsEventType')?.addEventListener('click', () => switchSettingsSubtab('eventType'));
+    document.getElementById('subtabSettingsFormTemplate')?.addEventListener('click', () => switchSettingsSubtab('formTemplate'));
 
 
 
@@ -345,7 +348,8 @@ function initAdminApp() {
                 : kind === 'request' ? `Admin/ContactRequests/${id}`
                 : kind === 'odrequest' ? `Admin/ODRequests/${id}`
                 : kind === 'event' ? `Events/${id}`
-                : kind === 'competitionType' ? `Settings/CompetitionTypes/${id}` : kind === 'certificate' ? `Admin/Certificates/${id}?odId=${encodeURIComponent(odId || 0)}&registerNumber=${encodeURIComponent(registerNumber || '')}`
+                : kind === 'competitionType' ? `Settings/CompetitionTypes/${id}`
+                : kind === 'formTemplate' ? `Settings/FormTemplates/${id}` : kind === 'certificate' ? `Admin/Certificates/${id}?odId=${encodeURIComponent(odId || 0)}&registerNumber=${encodeURIComponent(registerNumber || '')}`
                 : `Hod/${id}`;
             const res = await adminFetch(`${API_BASE}/api/${endpoint}`, { method: 'DELETE' });
             if (!res.ok) {
@@ -374,6 +378,7 @@ function initAdminApp() {
                 clearCompetitionTypesAlert();
                 await ensureCompetitionTypes(true);
             }
+            else if (kind === 'formTemplate') await loadFormTemplates();
             else if (kind === 'certificate') loadCertificates();
             else loadHods();
         } catch (err) {
@@ -3725,6 +3730,451 @@ function initAdminApp() {
             showToast('error', 'Network error during student promotion.');
         } finally {
             if (btn) btn.disabled = false;
+        }
+    });
+
+    // ============================================
+    // SETTINGS: FORM TEMPLATE MANAGEMENT
+    // ============================================
+    let formTemplates = [];
+    let tplLeftSlots = [];
+    let tplRightSlots = [];
+    let tplSlotUid = 0;
+
+    const MAX_TPL_LOGO_BYTES = 2 * 1024 * 1024;
+    const ALLOWED_TPL_LOGO_MIMES = new Set([
+        'image/png', 'image/jpeg', 'image/jpg', 'image/pjpeg', 'image/gif', 'image/webp', 'image/svg+xml'
+    ]);
+    const ALLOWED_TPL_LOGO_EXTS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg'];
+
+    function setFormTemplateAlert(targetId, type, msg) {
+        const el = document.getElementById(targetId);
+        if (!el) return;
+        if (!msg) {
+            el.className = 'form-inline-alert';
+            el.textContent = '';
+            return;
+        }
+        el.className = `form-inline-alert active ${type}`;
+        el.textContent = msg;
+    }
+
+    async function loadFormTemplates() {
+        const listEl = document.getElementById('formTemplatesList');
+        if (listEl && !formTemplates.length) {
+            listEl.innerHTML = '<div class="table-empty" style="padding:24px;">Loading form templates...</div>';
+        }
+        try {
+            const res = await adminFetch(`${API_BASE}/api/Settings/FormTemplates?_=${Date.now()}`, { cache: 'no-store' });
+            if (!res.ok) {
+                setFormTemplateAlert('formTemplateListAlert', 'error', 'Failed to load form templates.');
+                return;
+            }
+            formTemplates = await res.json();
+            renderFormTemplates();
+        } catch (err) {
+            console.error(err);
+            setFormTemplateAlert('formTemplateListAlert', 'error', 'Network error while loading form templates.');
+        }
+    }
+
+    function renderFormTemplates() {
+        const listEl = document.getElementById('formTemplatesList');
+        if (!listEl) return;
+        if (!Array.isArray(formTemplates) || formTemplates.length === 0) {
+            listEl.innerHTML = '<div class="table-empty" style="padding:24px;">No templates configured yet.</div>';
+            return;
+        }
+
+        listEl.innerHTML = formTemplates.map(tpl => {
+            const id = tpl.id ?? tpl.Id;
+            const isDefault = !!(tpl.isDefault ?? tpl.IsDefault);
+            const isActive = !!(tpl.isActive ?? tpl.IsActive);
+            const name = tpl.templateName ?? tpl.TemplateName ?? 'Template';
+            const collegeName = tpl.collegeName ?? tpl.CollegeName ?? '';
+            const collegeAddress = tpl.collegeAddress ?? tpl.CollegeAddress ?? '';
+            const leftLogos = tpl.leftLogos ?? tpl.LeftLogos ?? [];
+            const rightLogos = tpl.rightLogos ?? tpl.RightLogos ?? [];
+
+            const logoThumbsHtml = (logos, defaultNote) => {
+                if (logos && logos.length > 0) {
+                    return `<div class="template-logo-stack-preview">${logos.map((l, idx) =>
+                        `<img src="${esc(l.imageData || l.ImageData || '')}" alt="Logo ${idx + 1}">`
+                    ).join('')}</div>`;
+                }
+                return `<span style="font-size:0.75rem;color:var(--surface-400);">${esc(defaultNote)}</span>`;
+            };
+
+            return `
+            <div class="template-card ${isActive ? 'is-active' : ''}" data-template-id="${id}">
+                <div class="template-card-head">
+                    <h3 class="template-card-title">${esc(name)}</h3>
+                    <div class="template-badges">
+                        ${isDefault ? '<span class="template-badge template-badge-default">Default</span>' : ''}
+                        <span class="template-badge ${isActive ? 'template-badge-active' : 'template-badge-inactive'}">${isActive ? 'Active' : 'Inactive'}</span>
+                    </div>
+                </div>
+                <div class="template-college-name">${esc(collegeName)}</div>
+                ${collegeAddress ? `<div class="template-college-address">${esc(collegeAddress)}</div>` : ''}
+                <div class="template-logos-summary">
+                    <div>
+                        <span class="template-logo-col-label">Left Logos (${isDefault ? 'Built-in' : leftLogos.length})</span>
+                        ${isDefault
+                            ? '<div class="template-logo-stack-preview"><img src="https://www.nandhaarts.org/wp-content/uploads/2026/04/Nandha_arts_Logo.png" alt="Default Left Logo"></div>'
+                            : logoThumbsHtml(leftLogos, 'None')}
+                    </div>
+                    <div>
+                        <span class="template-logo-col-label">Right Logos (${isDefault ? 'Built-in' : rightLogos.length})</span>
+                        ${logoThumbsHtml(rightLogos, isDefault ? 'Standard emblems' : 'None')}
+                    </div>
+                </div>
+                <div class="template-card-actions">
+                    <button type="button" class="btn-secondary tpl-preview-saved-btn" data-id="${id}">Preview</button>
+                    ${isActive
+                        ? `<button type="button" class="btn-secondary tpl-deactivate-btn" data-id="${id}">Deactivate</button>`
+                        : `<button type="button" class="btn-primary tpl-activate-btn" data-id="${id}">Activate</button>`}
+                    ${!isDefault ? `<button type="button" class="btn-secondary tpl-edit-btn" data-id="${id}">Edit</button>` : ''}
+                    ${!isDefault ? `<button type="button" class="btn-danger tpl-delete-btn" data-id="${id}">Delete</button>` : ''}
+                </div>
+            </div>`;
+        }).join('');
+    }
+
+    function renderLogoSlots(side) {
+        const slots = side === 'left' ? tplLeftSlots : tplRightSlots;
+        const container = document.getElementById(side === 'left' ? 'tplLeftLogosList' : 'tplRightLogosList');
+        if (!container) return;
+
+        if (!slots.length) {
+            container.innerHTML = `<div style="font-size:0.78rem;color:var(--surface-400);padding:8px 0;">No ${side}-side logos added yet. Click "+ Add Logo" to upload.</div>`;
+            return;
+        }
+
+        container.innerHTML = slots.map((slot, idx) => `
+            <div class="logo-slot-item" data-side="${side}" data-uid="${slot.uid}">
+                <div class="logo-slot-thumb">
+                    ${slot.previewUrl
+                        ? `<img src="${esc(slot.previewUrl)}" alt="${esc(side)} Logo ${idx + 1}">`
+                        : `<span class="logo-slot-thumb-empty">#${idx + 1}</span>`}
+                </div>
+                <div class="logo-slot-body">
+                    <div class="logo-slot-meta">${esc(side === 'left' ? 'Left' : 'Right')} Logo ${idx + 1}${slot.fileName ? ' — ' + esc(slot.fileName) : ''}</div>
+                    <input type="file" class="logo-slot-file-input" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" data-side="${side}" data-uid="${slot.uid}">
+                </div>
+                <button type="button" class="logo-slot-remove-btn" data-side="${side}" data-uid="${slot.uid}" title="Remove logo" aria-label="Remove logo">&times;</button>
+            </div>
+        `).join('');
+    }
+
+    function addEmptyLogoSlot(side) {
+        const target = side === 'left' ? tplLeftSlots : tplRightSlots;
+        if (target.length >= 6) {
+            showToast('error', `Maximum 6 ${side}-side logos allowed.`);
+            return;
+        }
+        target.push({ uid: ++tplSlotUid, existingId: null, file: null, previewUrl: '', fileName: '' });
+        renderLogoSlots(side);
+    }
+
+    function openTemplateEditor(tpl = null) {
+        const card = document.getElementById('formTemplateEditorCard');
+        const form = document.getElementById('formTemplateForm');
+        form?.reset();
+        setFormTemplateAlert('formTemplateFormAlert', '', '');
+        setFormTemplateAlert('formTemplateListAlert', '', '');
+
+        const editIdEl = document.getElementById('tplEditingId');
+        const titleEl = document.getElementById('formTemplateFormTitle');
+        const nameEl = document.getElementById('tplTemplateName');
+        const colNameEl = document.getElementById('tplCollegeName');
+        const colAddrEl = document.getElementById('tplCollegeAddress');
+        const actCheck = document.getElementById('tplActivateOnSave');
+
+        if (tpl) {
+            if (editIdEl) editIdEl.value = String(tpl.id ?? tpl.Id);
+            if (titleEl) titleEl.textContent = 'Edit Form Template';
+            if (nameEl) nameEl.value = tpl.templateName ?? tpl.TemplateName ?? '';
+            if (colNameEl) colNameEl.value = tpl.collegeName ?? tpl.CollegeName ?? '';
+            if (colAddrEl) colAddrEl.value = tpl.collegeAddress ?? tpl.CollegeAddress ?? '';
+            if (actCheck) actCheck.checked = !!(tpl.isActive ?? tpl.IsActive);
+
+            tplLeftSlots = (tpl.leftLogos ?? tpl.LeftLogos ?? []).map(l => ({
+                uid: ++tplSlotUid,
+                existingId: l.id ?? l.Id,
+                file: null,
+                previewUrl: l.imageData || l.ImageData || '',
+                fileName: l.fileName || l.FileName || 'Existing logo'
+            }));
+            tplRightSlots = (tpl.rightLogos ?? tpl.RightLogos ?? []).map(l => ({
+                uid: ++tplSlotUid,
+                existingId: l.id ?? l.Id,
+                file: null,
+                previewUrl: l.imageData || l.ImageData || '',
+                fileName: l.fileName || l.FileName || 'Existing logo'
+            }));
+        } else {
+            if (editIdEl) editIdEl.value = '';
+            if (titleEl) titleEl.textContent = 'Add New Form Template';
+            if (actCheck) actCheck.checked = false;
+            tplLeftSlots = [{ uid: ++tplSlotUid, existingId: null, file: null, previewUrl: '', fileName: '' }];
+            tplRightSlots = [{ uid: ++tplSlotUid, existingId: null, file: null, previewUrl: '', fileName: '' }];
+        }
+
+        renderLogoSlots('left');
+        renderLogoSlots('right');
+        if (card) {
+            card.style.display = 'block';
+            card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+    }
+
+    function closeTemplateEditor() {
+        const card = document.getElementById('formTemplateEditorCard');
+        document.getElementById('formTemplateForm')?.reset();
+        const editIdEl = document.getElementById('tplEditingId');
+        if (editIdEl) editIdEl.value = '';
+        tplLeftSlots = [];
+        tplRightSlots = [];
+        setFormTemplateAlert('formTemplateFormAlert', '', '');
+        if (card) card.style.display = 'none';
+    }
+
+    function openTemplatePreviewModal(templatePayload) {
+        const overlay = document.getElementById('formTemplatePreviewOverlay');
+        const iframe = document.getElementById('formTemplatePreviewFrame');
+        const titleEl = document.getElementById('tplPreviewModalTitle');
+        if (!overlay || !iframe) return;
+
+        const tplTitle = templatePayload?.templateName || templatePayload?.collegeName || 'Default Template';
+        if (titleEl) titleEl.textContent = `OD Print Form Preview — ${tplTitle}`;
+
+        const pushPreview = () => {
+            try {
+                if (iframe.contentWindow && typeof iframe.contentWindow.previewOdReportTemplate === 'function') {
+                    iframe.contentWindow.previewOdReportTemplate(templatePayload, null);
+                } else {
+                    iframe.contentWindow?.postMessage({ type: 'PREVIEW_FORM_TEMPLATE', template: templatePayload }, '*');
+                }
+            } catch (err) {
+                console.warn('Preview frame message error:', err);
+            }
+        };
+
+        overlay.classList.add('active');
+        if (!iframe.getAttribute('src')) {
+            iframe.onload = pushPreview;
+            iframe.setAttribute('src', 'od_report.html?preview=1');
+        } else {
+            iframe.onload = pushPreview;
+            pushPreview();
+        }
+    }
+
+    document.getElementById('tplPreviewCloseBtn')?.addEventListener('click', () => {
+        document.getElementById('formTemplatePreviewOverlay')?.classList.remove('active');
+    });
+    document.getElementById('formTemplatePreviewOverlay')?.addEventListener('click', (e) => {
+        if (e.target.id === 'formTemplatePreviewOverlay') {
+            document.getElementById('formTemplatePreviewOverlay')?.classList.remove('active');
+        }
+    });
+
+    document.getElementById('openAddTemplateBtn')?.addEventListener('click', () => openTemplateEditor(null));
+    document.getElementById('tplCancelBtn')?.addEventListener('click', closeTemplateEditor);
+    document.getElementById('tplAddLeftLogoBtn')?.addEventListener('click', () => addEmptyLogoSlot('left'));
+    document.getElementById('tplAddRightLogoBtn')?.addEventListener('click', () => addEmptyLogoSlot('right'));
+
+    ['tplLeftLogosList', 'tplRightLogosList'].forEach(listId => {
+        const container = document.getElementById(listId);
+        container?.addEventListener('change', (e) => {
+            const inp = e.target.closest('.logo-slot-file-input');
+            if (!inp) return;
+            const side = inp.dataset.side;
+            const uid = parseInt(inp.dataset.uid, 10);
+            const slots = side === 'left' ? tplLeftSlots : tplRightSlots;
+            const slot = slots.find(s => s.uid === uid);
+            const file = inp.files?.[0];
+            if (!slot || !file) return;
+
+            const ext = '.' + (file.name.split('.').pop() || '').toLowerCase();
+            if (!ALLOWED_TPL_LOGO_EXTS.includes(ext) && !ALLOWED_TPL_LOGO_MIMES.has((file.type || '').toLowerCase())) {
+                showToast('error', 'Unsupported image format. Please choose PNG, JPG, GIF, WEBP, or SVG.');
+                inp.value = '';
+                return;
+            }
+            if (file.size > MAX_TPL_LOGO_BYTES) {
+                showToast('error', 'Logo file size must not exceed 2 MB.');
+                inp.value = '';
+                return;
+            }
+
+            const reader = new FileReader();
+            reader.onload = () => {
+                slot.file = file;
+                slot.existingId = null;
+                slot.fileName = file.name;
+                slot.previewUrl = String(reader.result || '');
+                renderLogoSlots(side);
+            };
+            reader.readAsDataURL(file);
+        });
+
+        container?.addEventListener('click', (e) => {
+            const btn = e.target.closest('.logo-slot-remove-btn');
+            if (!btn) return;
+            const side = btn.dataset.side;
+            const uid = parseInt(btn.dataset.uid, 10);
+            if (side === 'left') {
+                tplLeftSlots = tplLeftSlots.filter(s => s.uid !== uid);
+            } else {
+                tplRightSlots = tplRightSlots.filter(s => s.uid !== uid);
+            }
+            renderLogoSlots(side);
+        });
+    });
+
+    document.getElementById('tplPreviewBtn')?.addEventListener('click', () => {
+        const collegeName = (document.getElementById('tplCollegeName')?.value || '').trim();
+        const collegeAddress = (document.getElementById('tplCollegeAddress')?.value || '').trim();
+        const templateName = (document.getElementById('tplTemplateName')?.value || '').trim() || collegeName || 'Custom Template';
+        if (!collegeName) {
+            setFormTemplateAlert('formTemplateFormAlert', 'error', 'Enter College Name before previewing.');
+            document.getElementById('tplCollegeName')?.focus();
+            return;
+        }
+        setFormTemplateAlert('formTemplateFormAlert', '', '');
+        openTemplatePreviewModal({
+            isDefault: false,
+            templateName,
+            collegeName,
+            collegeAddress,
+            leftLogos: tplLeftSlots.filter(s => s.previewUrl).map((s, idx) => ({ displayOrder: idx, imageData: s.previewUrl })),
+            rightLogos: tplRightSlots.filter(s => s.previewUrl).map((s, idx) => ({ displayOrder: idx, imageData: s.previewUrl }))
+        });
+    });
+
+    document.getElementById('formTemplateForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        setFormTemplateAlert('formTemplateFormAlert', '', '');
+
+        const editId = document.getElementById('tplEditingId')?.value;
+        const isEdit = !!editId;
+        const templateName = (document.getElementById('tplTemplateName')?.value || '').trim();
+        const collegeName = (document.getElementById('tplCollegeName')?.value || '').trim();
+        const collegeAddress = (document.getElementById('tplCollegeAddress')?.value || '').trim();
+        const activateNow = !!document.getElementById('tplActivateOnSave')?.checked;
+        const saveBtn = document.getElementById('tplSaveBtn');
+
+        if (!templateName) {
+            setFormTemplateAlert('formTemplateFormAlert', 'error', 'Template Name is required.');
+            document.getElementById('tplTemplateName')?.focus();
+            return;
+        }
+        if (!collegeName) {
+            setFormTemplateAlert('formTemplateFormAlert', 'error', 'College Name is required.');
+            document.getElementById('tplCollegeName')?.focus();
+            return;
+        }
+
+        const fd = new FormData();
+        fd.append('TemplateName', templateName);
+        fd.append('CollegeName', collegeName);
+        fd.append('CollegeAddress', collegeAddress);
+        fd.append('ActivateNow', activateNow ? 'true' : 'false');
+
+        const buildSideForm = (slots, orderField, fileField) => {
+            const orderArr = [];
+            let newFileIdx = 0;
+            slots.forEach(s => {
+                if (s.file) {
+                    orderArr.push({ newIndex: newFileIdx++ });
+                    fd.append(fileField, s.file);
+                } else if (s.existingId) {
+                    orderArr.push({ existingId: s.existingId });
+                }
+            });
+            fd.append(orderField, JSON.stringify(orderArr));
+        };
+
+        buildSideForm(tplLeftSlots, 'LeftLogoOrderJson', 'LeftLogos');
+        buildSideForm(tplRightSlots, 'RightLogoOrderJson', 'RightLogos');
+
+        if (saveBtn) saveBtn.disabled = true;
+        try {
+            const url = isEdit
+                ? `${API_BASE}/api/Settings/FormTemplates/${encodeURIComponent(editId)}`
+                : `${API_BASE}/api/Settings/FormTemplates`;
+            const res = await adminFetch(url, { method: isEdit ? 'PUT' : 'POST', body: fd });
+            const data = await res.json().catch(() => null);
+
+            if (!res.ok) {
+                const msg = data?.message || 'Could not save form template.';
+                setFormTemplateAlert('formTemplateFormAlert', 'error', msg);
+                showToast('error', msg);
+                return;
+            }
+
+            const okMsg = data?.message || (isEdit ? 'Form template updated.' : 'Form template created.');
+            showToast('success', okMsg);
+            setFormTemplateAlert('formTemplateListAlert', 'success', okMsg);
+            closeTemplateEditor();
+            await loadFormTemplates();
+        } catch (err) {
+            console.error(err);
+            setFormTemplateAlert('formTemplateFormAlert', 'error', 'Network error while saving form template.');
+        } finally {
+            if (saveBtn) saveBtn.disabled = false;
+        }
+    });
+
+    document.getElementById('formTemplatesList')?.addEventListener('click', async (e) => {
+        const id = e.target.closest('[data-id]')?.dataset.id;
+        if (!id) return;
+        const tpl = formTemplates.find(t => String(t.id ?? t.Id) === String(id));
+        if (!tpl) return;
+
+        if (e.target.closest('.tpl-preview-saved-btn')) {
+            openTemplatePreviewModal(tpl);
+            return;
+        }
+        if (e.target.closest('.tpl-edit-btn')) {
+            openTemplateEditor(tpl);
+            return;
+        }
+        if (e.target.closest('.tpl-delete-btn')) {
+            if (tpl.isActive ?? tpl.IsActive) {
+                showToast('error', 'Cannot delete the currently active template. Activate another template first.');
+                setFormTemplateAlert('formTemplateListAlert', 'error', 'Cannot delete the currently active template. Please activate another template or Default Template first.');
+                return;
+            }
+            askDelete('formTemplate', id, `form template "${tpl.templateName ?? tpl.TemplateName}"`);
+            return;
+        }
+
+        const isActivate = !!e.target.closest('.tpl-activate-btn');
+        const isDeactivate = !!e.target.closest('.tpl-deactivate-btn');
+        if (!isActivate && !isDeactivate) return;
+
+        setFormTemplateAlert('formTemplateListAlert', '', '');
+        try {
+            const action = isActivate ? 'Activate' : 'Deactivate';
+            const res = await adminFetch(`${API_BASE}/api/Settings/FormTemplates/${encodeURIComponent(id)}/${action}`, {
+                method: 'PUT'
+            });
+            const data = await res.json().catch(() => null);
+            if (!res.ok) {
+                const msg = data?.message || `Failed to ${action.toLowerCase()} template.`;
+                showToast('error', msg);
+                setFormTemplateAlert('formTemplateListAlert', 'error', msg);
+                return;
+            }
+            const msg = data?.message || `Template ${action.toLowerCase()}d.`;
+            showToast('success', msg);
+            setFormTemplateAlert('formTemplateListAlert', 'success', msg);
+            await loadFormTemplates();
+        } catch (err) {
+            console.error(err);
+            showToast('error', 'Network error updating template status.');
         }
     });
 }
