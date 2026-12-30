@@ -1,3 +1,4 @@
+using ClosedXML.Excel;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using OnlineOD.Data;
@@ -455,8 +456,13 @@ namespace OnlineOD.Service
             public string Password { get; init; } = string.Empty;
         }
 
-        private sealed class BulkCsvParseOutcome
+        private const int MaxBulkImportDataRows = 2000;
+        private const int MaxBulkImportColumns = 50;
+
+        private sealed class BulkTabularParseOutcome
         {
+            public bool FatalFileError { get; init; }
+            public string? FatalErrorMessage { get; init; }
             public int TotalRecords { get; init; }
             public List<ParsedBulkStudentRow> ValidParsedRows { get; init; } = new();
             public List<StudentBulkImportDuplicateRowDto> InFileDuplicates { get; init; } = new();
@@ -468,9 +474,33 @@ namespace OnlineOD.Service
             string csvContent,
             CancellationToken cancellationToken = default)
         {
-            var analysis = await AnalyzeBulkImportAsync(csvContent, cancellationToken);
-            return new StudentBulkImportPreviewResultDto
+            var (_, _, result) = await PreviewBulkStudentImportAsync(
+                new StudentBulkImportSourceDto { Format = "CSV", CsvContent = csvContent },
+                cancellationToken);
+            return result;
+        }
+
+        public async Task<(bool Success, string? ErrorMessage, StudentBulkImportPreviewResultDto Result)> PreviewBulkStudentImportAsync(
+            StudentBulkImportSourceDto source,
+            CancellationToken cancellationToken = default)
+        {
+            var parsed = ParseBulkStudentSource(source);
+            if (parsed.FatalFileError)
             {
+                return (false, parsed.FatalErrorMessage, new StudentBulkImportPreviewResultDto
+                {
+                    SourceFormat = source.Format,
+                    FileName = source.FileName,
+                    TotalRecords = parsed.TotalRecords,
+                    Warnings = parsed.Warnings
+                });
+            }
+
+            var analysis = await AnalyzeBulkImportAsync(parsed, cancellationToken);
+            return (true, null, new StudentBulkImportPreviewResultDto
+            {
+                SourceFormat = source.Format,
+                FileName = source.FileName,
                 TotalRecords = analysis.TotalRecords,
                 ValidNewCount = analysis.NewRows.Count,
                 DuplicateCount = analysis.Duplicates.Count,
@@ -495,11 +525,22 @@ namespace OnlineOD.Service
                 DuplicateRecords = analysis.Duplicates,
                 InvalidRecords = analysis.InvalidRows,
                 Warnings = analysis.Warnings
-            };
+            });
+        }
+
+        public Task<(bool Success, string? ErrorMessage, StudentBulkImportConfirmResultDto Result)> ConfirmBulkStudentImportAsync(
+            string csvContent,
+            bool confirmImport,
+            CancellationToken cancellationToken = default)
+        {
+            return ConfirmBulkStudentImportAsync(
+                new StudentBulkImportSourceDto { Format = "CSV", CsvContent = csvContent },
+                confirmImport,
+                cancellationToken);
         }
 
         public async Task<(bool Success, string? ErrorMessage, StudentBulkImportConfirmResultDto Result)> ConfirmBulkStudentImportAsync(
-            string csvContent,
+            StudentBulkImportSourceDto source,
             bool confirmImport,
             CancellationToken cancellationToken = default)
         {
@@ -507,19 +548,26 @@ namespace OnlineOD.Service
             {
                 return (false, "Explicit confirmation (confirmImport = true) is required before inserting students.", new StudentBulkImportConfirmResultDto
                 {
+                    SourceFormat = source.Format,
+                    FileName = source.FileName,
                     Message = "Import cancelled: explicit confirmation is required."
                 });
             }
 
-            var preCheck = ParseBulkStudentCsv(csvContent);
-            if (preCheck.TotalRecords == 0)
+            var preCheck = ParseBulkStudentSource(source);
+            if (preCheck.FatalFileError || preCheck.TotalRecords == 0)
             {
+                var errMsg = preCheck.FatalErrorMessage
+                    ?? preCheck.Warnings.FirstOrDefault()
+                    ?? "Uploaded file contains no student rows to import.";
                 var emptyResult = new StudentBulkImportConfirmResultDto
                 {
-                    Message = preCheck.Warnings.FirstOrDefault() ?? "CSV contains no student rows to import.",
+                    SourceFormat = source.Format,
+                    FileName = source.FileName,
+                    Message = errMsg,
                     Warnings = preCheck.Warnings
                 };
-                return (false, emptyResult.Message, emptyResult);
+                return (false, errMsg, emptyResult);
             }
 
             var strategy = _context.Database.CreateExecutionStrategy();
@@ -529,7 +577,8 @@ namespace OnlineOD.Service
                 using var tx = await _context.Database.BeginTransactionAsync(cancellationToken);
                 try
                 {
-                    var analysis = await AnalyzeBulkImportAsync(csvContent, cancellationToken);
+                    var txParsed = ParseBulkStudentSource(source);
+                    var analysis = await AnalyzeBulkImportAsync(txParsed, cancellationToken);
 
                     if (analysis.NewRows.Count == 0)
                     {
@@ -539,6 +588,8 @@ namespace OnlineOD.Service
                             : "No valid new students found to insert.";
                         return (true, null, new StudentBulkImportConfirmResultDto
                         {
+                            SourceFormat = source.Format,
+                            FileName = source.FileName,
                             Message = noNewMsg,
                             TotalRecords = analysis.TotalRecords,
                             InsertedCount = 0,
@@ -567,6 +618,8 @@ namespace OnlineOD.Service
 
                         return (false, msg, new StudentBulkImportConfirmResultDto
                         {
+                            SourceFormat = source.Format,
+                            FileName = source.FileName,
                             Message = msg,
                             TotalRecords = analysis.TotalRecords,
                             InsertedCount = 0,
@@ -620,6 +673,8 @@ namespace OnlineOD.Service
 
                     return (true, null, new StudentBulkImportConfirmResultDto
                     {
+                        SourceFormat = source.Format,
+                        FileName = source.FileName,
                         Message = $"Successfully imported {importedRows.Count} new student(s). Skipped {analysis.Duplicates.Count} duplicate(s); {analysis.InvalidRows.Count} invalid row(s).",
                         TotalRecords = analysis.TotalRecords,
                         InsertedCount = importedRows.Count,
@@ -649,9 +704,8 @@ namespace OnlineOD.Service
             bool DepartmentCheckPassed,
             List<string> ExistingDepartmentsInDb,
             List<StudentBulkImportClassMappingDto> ClassMappings,
-            List<string> Warnings)> AnalyzeBulkImportAsync(string csvContent, CancellationToken cancellationToken)
+            List<string> Warnings)> AnalyzeBulkImportAsync(BulkTabularParseOutcome parsed, CancellationToken cancellationToken)
         {
-            var parsed = ParseBulkStudentCsv(csvContent);
 
             var existingStudents = await _context.Students
                 .AsNoTracking()
@@ -846,12 +900,241 @@ namespace OnlineOD.Service
             );
         }
 
-        private static BulkCsvParseOutcome ParseBulkStudentCsv(string csvContent)
+        private static BulkTabularParseOutcome ParseBulkStudentSource(StudentBulkImportSourceDto source)
+        {
+            if (string.Equals(source.Format, "XLSX", StringComparison.OrdinalIgnoreCase))
+            {
+                return ParseBulkStudentExcel(source.FileBytes);
+            }
+
+            return ParseBulkStudentCsv(source.CsvContent ?? string.Empty);
+        }
+
+        private static BulkTabularParseOutcome ParseBulkStudentExcel(byte[]? fileBytes)
+        {
+            if (fileBytes == null || fileBytes.Length < 4)
+            {
+                return new BulkTabularParseOutcome
+                {
+                    FatalFileError = true,
+                    FatalErrorMessage = "The uploaded Excel (.xlsx) file is empty or corrupted."
+                };
+            }
+
+            // Encrypted/password-protected OOXML (.xlsx) and legacy .xls files use the OLE2 Compound File header (D0 CF 11 E0).
+            if (fileBytes.Length >= 8
+                && fileBytes[0] == 0xD0 && fileBytes[1] == 0xCF && fileBytes[2] == 0x11 && fileBytes[3] == 0xE0
+                && fileBytes[4] == 0xA1 && fileBytes[5] == 0xB1 && fileBytes[6] == 0x1A && fileBytes[7] == 0xE1)
+            {
+                return new BulkTabularParseOutcome
+                {
+                    FatalFileError = true,
+                    FatalErrorMessage = "Password-protected, encrypted, or legacy .xls Excel files are not supported. Please save an unencrypted .xlsx workbook and re-upload."
+                };
+            }
+
+            // Valid .xlsx files are ZIP archives starting with PK\x03\x04
+            if (!(fileBytes[0] == 0x50 && fileBytes[1] == 0x4B && fileBytes[2] == 0x03 && fileBytes[3] == 0x04))
+            {
+                return new BulkTabularParseOutcome
+                {
+                    FatalFileError = true,
+                    FatalErrorMessage = "The uploaded .xlsx file is corrupted or not a valid Excel workbook."
+                };
+            }
+
+            try
+            {
+                using var ms = new MemoryStream(fileBytes, writable: false);
+                using var workbook = new XLWorkbook(ms);
+                var ws = workbook.Worksheets.FirstOrDefault();
+                if (ws == null)
+                {
+                    return new BulkTabularParseOutcome
+                    {
+                        FatalFileError = true,
+                        FatalErrorMessage = "The Excel workbook does not contain any worksheets."
+                    };
+                }
+
+                var lastRowCell = ws.LastRowUsed(XLCellsUsedOptions.Contents);
+                var lastColCell = ws.LastColumnUsed(XLCellsUsedOptions.Contents);
+                if (lastRowCell == null || lastColCell == null)
+                {
+                    return new BulkTabularParseOutcome
+                    {
+                        FatalFileError = true,
+                        FatalErrorMessage = "The first worksheet in the Excel file is empty."
+                    };
+                }
+
+                int lastRow = lastRowCell.RowNumber();
+                int lastCol = lastColCell.ColumnNumber();
+
+                if (lastRow < 2)
+                {
+                    return new BulkTabularParseOutcome
+                    {
+                        FatalFileError = true,
+                        FatalErrorMessage = "Excel worksheet must include a header row (row 1) and at least one student data row."
+                    };
+                }
+
+                if (lastCol > MaxBulkImportColumns)
+                {
+                    return new BulkTabularParseOutcome
+                    {
+                        FatalFileError = true,
+                        FatalErrorMessage = $"Excel worksheet has too many columns ({lastCol}). Maximum supported is {MaxBulkImportColumns}."
+                    };
+                }
+
+                if (lastRow - 1 > MaxBulkImportDataRows * 2)
+                {
+                    // Guard before scanning huge sparse ranges while still allowing trailing blanks
+                    int nonEmptyCount = 0;
+                    foreach (var rowUsed in ws.RowsUsed(XLCellsUsedOptions.Contents))
+                    {
+                        if (rowUsed.RowNumber() > 1) nonEmptyCount++;
+                        if (nonEmptyCount > MaxBulkImportDataRows)
+                        {
+                            return new BulkTabularParseOutcome
+                            {
+                                FatalFileError = true,
+                                FatalErrorMessage = $"Excel file exceeds the maximum limit of {MaxBulkImportDataRows} student rows per import."
+                            };
+                        }
+                    }
+                }
+
+                var headerCols = new List<string>(lastCol);
+                for (int c = 1; c <= lastCol; c++)
+                {
+                    var (valText, cellErr) = ReadExcelCellSafe(ws.Cell(1, c));
+                    if (!string.IsNullOrEmpty(cellErr))
+                    {
+                        return new BulkTabularParseOutcome
+                        {
+                            FatalFileError = true,
+                            FatalErrorMessage = $"Header row (row 1, column {c}) {cellErr}."
+                        };
+                    }
+                    headerCols.Add(valText);
+                }
+
+                var rawRows = new List<(int RowNumber, List<string> Cols, List<string> CellErrors)>();
+                for (int r = 2; r <= lastRow; r++)
+                {
+                    var cols = new List<string>(lastCol);
+                    var cellErrors = new List<string>();
+                    bool rowHasAnyContent = false;
+
+                    for (int c = 1; c <= lastCol; c++)
+                    {
+                        var (valText, cellErr) = ReadExcelCellSafe(ws.Cell(r, c));
+                        if (!string.IsNullOrEmpty(cellErr))
+                        {
+                            var hLabel = string.IsNullOrWhiteSpace(headerCols[c - 1]) ? $"Column {c}" : headerCols[c - 1];
+                            cellErrors.Add($"Column '{hLabel}' {cellErr}.");
+                            rowHasAnyContent = true;
+                        }
+                        else if (!string.IsNullOrWhiteSpace(valText))
+                        {
+                            rowHasAnyContent = true;
+                        }
+                        cols.Add(valText);
+                    }
+
+                    if (!rowHasAnyContent)
+                        continue; // Skip completely empty Excel rows while keeping exact Excel RowNumber
+
+                    rawRows.Add((r, cols, cellErrors));
+                    if (rawRows.Count > MaxBulkImportDataRows)
+                    {
+                        return new BulkTabularParseOutcome
+                        {
+                            FatalFileError = true,
+                            FatalErrorMessage = $"Excel file exceeds the maximum limit of {MaxBulkImportDataRows} student rows per import."
+                        };
+                    }
+                }
+
+                return ParseTabularStudentRows(headerCols, rawRows, isExcel: true);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or FileFormatException or FormatException or ArgumentException or IOException)
+            {
+                return new BulkTabularParseOutcome
+                {
+                    FatalFileError = true,
+                    FatalErrorMessage = "Unable to read Excel (.xlsx) file: the workbook may be corrupted, password-protected, or malformed."
+                };
+            }
+            catch (Exception)
+            {
+                return new BulkTabularParseOutcome
+                {
+                    FatalFileError = true,
+                    FatalErrorMessage = "Unable to read Excel (.xlsx) file: ensure it is a valid, unencrypted Microsoft Excel (.xlsx) workbook."
+                };
+            }
+        }
+
+        private static (string Value, string? Error) ReadExcelCellSafe(IXLCell cell)
+        {
+            XLCellValue val;
+            try
+            {
+                val = cell.Value;
+            }
+            catch
+            {
+                return (string.Empty, "contains an invalid or unreadable formula");
+            }
+
+            if (val.IsError)
+            {
+                var errCode = val.GetError();
+                return (string.Empty, cell.HasFormula
+                    ? $"contains a formula error ({errCode})"
+                    : $"contains an Excel error value ({errCode})");
+            }
+
+            return val.Type switch
+            {
+                XLDataType.Blank => (string.Empty, null),
+                XLDataType.Text => (val.GetText().Trim(), null),
+                XLDataType.Number => (FormatExcelNumericCell(cell, val.GetNumber()), null),
+                XLDataType.DateTime => (val.GetDateTime().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), null),
+                XLDataType.Boolean => (val.GetBoolean() ? "TRUE" : "FALSE", null),
+                XLDataType.TimeSpan => (val.GetTimeSpan().ToString("c", System.Globalization.CultureInfo.InvariantCulture), null),
+                _ => (val.ToString(System.Globalization.CultureInfo.InvariantCulture).Trim(), null)
+            };
+        }
+
+        private static string FormatExcelNumericCell(IXLCell cell, double numericValue)
+        {
+            // Preserve leading zeros only when the Excel cell uses an explicit zero-padding integer format (e.g., "00000").
+            var numFmt = (cell.Style.NumberFormat.Format ?? string.Empty).Trim();
+            if (!string.IsNullOrEmpty(numFmt)
+                && numFmt.Length >= 2
+                && numFmt.All(ch => ch == '0')
+                && numericValue >= 0
+                && Math.Abs(numericValue - Math.Truncate(numericValue)) < 1e-9)
+            {
+                return cell.GetFormattedString().Trim();
+            }
+
+            return numericValue.ToString(System.Globalization.CultureInfo.InvariantCulture).Trim();
+        }
+
+        private static BulkTabularParseOutcome ParseBulkStudentCsv(string csvContent)
         {
             if (string.IsNullOrWhiteSpace(csvContent))
             {
-                return new BulkCsvParseOutcome
+                return new BulkTabularParseOutcome
                 {
+                    FatalFileError = true,
+                    FatalErrorMessage = "CSV content is empty.",
                     Warnings = new List<string> { "CSV content is empty." }
                 };
             }
@@ -866,9 +1149,48 @@ namespace OnlineOD.Service
 
             if (rawLines.Count < 2)
             {
-                return new BulkCsvParseOutcome
+                return new BulkTabularParseOutcome
                 {
+                    FatalFileError = true,
+                    FatalErrorMessage = "CSV must include a header row and at least one student data row.",
                     Warnings = new List<string> { "CSV must include a header row and at least one student data row." }
+                };
+            }
+
+            var headerCols = SplitCsvLine(rawLines[0]);
+            var rawRows = new List<(int RowNumber, List<string> Cols, List<string> CellErrors)>();
+            for (int lineIdx = 1; lineIdx < rawLines.Count; lineIdx++)
+            {
+                var line = rawLines[lineIdx];
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                rawRows.Add((lineIdx + 1, SplitCsvLine(line), new List<string>()));
+                if (rawRows.Count > MaxBulkImportDataRows)
+                {
+                    return new BulkTabularParseOutcome
+                    {
+                        FatalFileError = true,
+                        FatalErrorMessage = $"CSV file exceeds the maximum limit of {MaxBulkImportDataRows} student rows per import."
+                    };
+                }
+            }
+
+            return ParseTabularStudentRows(headerCols, rawRows, isExcel: false);
+        }
+
+        private static BulkTabularParseOutcome ParseTabularStudentRows(
+            List<string> headerCols,
+            IReadOnlyList<(int RowNumber, List<string> Cols, List<string> CellErrors)> rawRows,
+            bool isExcel)
+        {
+            var formatLabel = isExcel ? "Excel (.xlsx)" : "CSV";
+            if (rawRows.Count == 0)
+            {
+                var msg = $"{formatLabel} file contains no student data rows.";
+                return new BulkTabularParseOutcome
+                {
+                    FatalFileError = true,
+                    FatalErrorMessage = msg,
+                    Warnings = new List<string> { msg }
                 };
             }
 
@@ -882,7 +1204,6 @@ namespace OnlineOD.Service
                 return sb.ToString();
             }
 
-            var headerCols = SplitCsvLine(rawLines[0]);
             var colIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < headerCols.Count; i++)
             {
@@ -915,10 +1236,13 @@ namespace OnlineOD.Service
             var warnings = new List<string>();
             if (idxName < 0 || idxReg < 0 || idxDept < 0 || idxYear < 0 || idxSem < 0 || idxPass < 0)
             {
-                warnings.Add("CSV header is missing one or more required columns (NAME, REGISTER NUMBER, DEPARTMENT, YEAR, SEMESTER, PASSWORD).");
-                return new BulkCsvParseOutcome
+                var missingColsMsg = $"{formatLabel} header row is missing one or more required columns (NAME, REGISTER NUMBER, DEPARTMENT, YEAR, SEMESTER, PASSWORD).";
+                warnings.Add(missingColsMsg);
+                return new BulkTabularParseOutcome
                 {
-                    TotalRecords = rawLines.Count - 1,
+                    FatalFileError = true,
+                    FatalErrorMessage = missingColsMsg,
+                    TotalRecords = rawRows.Count,
                     Warnings = warnings
                 };
             }
@@ -927,16 +1251,11 @@ namespace OnlineOD.Service
             var inFileDuplicates = new List<StudentBulkImportDuplicateRowDto>();
             var invalidRows = new List<StudentBulkImportInvalidRowDto>();
             var firstSeenRowByReg = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            int totalDataRows = 0;
 
-            for (int lineIdx = 1; lineIdx < rawLines.Count; lineIdx++)
+            foreach (var rawRow in rawRows)
             {
-                var line = rawLines[lineIdx];
-                if (string.IsNullOrWhiteSpace(line)) continue;
-                totalDataRows++;
-                int rowNum = lineIdx + 1;
-
-                var cols = SplitCsvLine(line);
+                int rowNum = rawRow.RowNumber;
+                var cols = rawRow.Cols;
                 string GetVal(int idx) => (idx >= 0 && idx < cols.Count) ? cols[idx].Trim() : string.Empty;
 
                 var name = GetVal(idxName);
@@ -950,7 +1269,7 @@ namespace OnlineOD.Service
                 var password = GetVal(idxPass);
                 var dobRaw = GetVal(idxDob);
 
-                var rowErrors = new List<string>();
+                var rowErrors = new List<string>(rawRow.CellErrors);
                 if (string.IsNullOrWhiteSpace(name)) rowErrors.Add("NAME is required.");
                 if (string.IsNullOrWhiteSpace(reg)) rowErrors.Add("REGISTER NUMBER is required.");
 
@@ -959,11 +1278,11 @@ namespace OnlineOD.Service
 
                 if (string.IsNullOrWhiteSpace(dept)) rowErrors.Add("DEPARTMENT is required.");
 
-                if (!int.TryParse(yearRaw, out int year) || year < 1 || year > 5)
-                    rowErrors.Add($"Invalid YEAR '{yearRaw}' (expected 1-5).");
+                if (!int.TryParse(yearRaw, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int year) || year < 1 || year > 5)
+                    rowErrors.Add($"Invalid YEAR '{yearRaw}' (expected whole number 1-5).");
 
-                if (!int.TryParse(semRaw, out int semester) || semester < 1 || semester > 10)
-                    rowErrors.Add($"Invalid SEMESTER '{semRaw}' (expected 1-10).");
+                if (!int.TryParse(semRaw, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int semester) || semester < 1 || semester > 10)
+                    rowErrors.Add($"Invalid SEMESTER '{semRaw}' (expected whole number 1-10).");
 
                 if (!string.IsNullOrWhiteSpace(email))
                 {
@@ -998,7 +1317,7 @@ namespace OnlineOD.Service
                         RowNumber = rowNum,
                         Name = name,
                         RegisterNumber = reg,
-                        Errors = rowErrors
+                        Errors = rowErrors.Distinct().ToList()
                     });
                     continue;
                 }
@@ -1010,7 +1329,7 @@ namespace OnlineOD.Service
                         RowNumber = rowNum,
                         Name = name,
                         RegisterNumber = reg,
-                        Reason = $"Duplicate register number within CSV (first seen at row {firstRow})."
+                        Reason = $"Duplicate register number within file (first seen at row {firstRow})."
                     });
                     continue;
                 }
@@ -1032,9 +1351,9 @@ namespace OnlineOD.Service
                 });
             }
 
-            return new BulkCsvParseOutcome
+            return new BulkTabularParseOutcome
             {
-                TotalRecords = totalDataRows,
+                TotalRecords = rawRows.Count,
                 ValidParsedRows = validRows,
                 InFileDuplicates = inFileDuplicates,
                 InvalidRows = invalidRows,

@@ -215,7 +215,7 @@
                                     </select>
                                     <button type="button" class="btn-secondary" id="openBulkStudentImportBtn" style="display:inline-flex;align-items:center;gap:6px;padding:9px 14px;font-size:0.84rem;white-space:nowrap;margin-left:auto;">
                                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-                                        <span>Import CSV</span>
+                                        <span>Import Students</span>
                                     </button>
                                     <button type="button" class="btn-primary" id="openAddStudentModalBtn" style="display:inline-flex;align-items:center;gap:6px;padding:9px 16px;font-size:0.84rem;white-space:nowrap;">
                                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="16" height="16"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
@@ -1142,20 +1142,22 @@
     </div>
 </div>
 
-<!-- Bulk Student CSV Import Modal -->
+<!-- Bulk Student Import Modal (CSV & Excel .xlsx) -->
 <div class="modal-overlay" id="studentBulkImportOverlay">
     <div class="modal-box bulk-import-modal-box">
         <div class="user-modal-header">
-            <h3>Bulk Import Students (CSV)</h3>
+            <h3>Bulk Import Students</h3>
             <button type="button" class="user-modal-close" id="bulkImportCloseBtn" aria-label="Close">&times;</button>
         </div>
         <p class="bulk-import-subtitle">
-            Upload a CSV file matching <code>NAME, REGISTER NUMBER, CATEGORY (UG/PG), DEPARTMENT, SECTION, YEAR, SEMESTER, EMAIL, PASSWORD</code>. Existing records are never overwritten.
+            Upload a file containing <code>NAME, REGISTER NUMBER, CATEGORY (UG/PG), DEPARTMENT, SECTION, YEAR, SEMESTER, EMAIL, PASSWORD</code>. Existing records are never overwritten.
         </p>
 
         <div class="form-row">
-            <label for="bulkImportCsvFile">Select CSV File</label>
-            <input type="file" id="bulkImportCsvFile" accept=".csv,text/csv" class="bulk-import-file-input">
+            <label for="bulkImportCsvFile">Select Student File</label>
+            <input type="file" id="bulkImportCsvFile" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="bulk-import-file-input">
+            <div class="bulk-import-format-hint">Supported formats: CSV and Excel (.xlsx)</div>
+            <div id="bulkImportSelectedFileInfo" class="bulk-import-file-meta" style="display:none;"></div>
         </div>
 
         <div class="bulk-import-actions-row">

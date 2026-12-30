@@ -1,5 +1,13 @@
 namespace OnlineOD.Dtos
 {
+    public class StudentBulkImportSourceDto
+    {
+        public string Format { get; set; } = "CSV"; // "CSV" or "XLSX"
+        public string? FileName { get; set; }
+        public string? CsvContent { get; set; }
+        public byte[]? FileBytes { get; set; }
+    }
+
     public class StudentBulkImportRequestDto
     {
         public IFormFile? File { get; set; }
@@ -88,6 +96,8 @@ namespace OnlineOD.Dtos
 
     public class StudentBulkImportPreviewResultDto
     {
+        public string SourceFormat { get; set; } = "CSV";
+        public string? FileName { get; set; }
         public int TotalRecords { get; set; }
         public int ValidNewCount { get; set; }
         public int DuplicateCount { get; set; }
@@ -116,6 +126,8 @@ namespace OnlineOD.Dtos
 
     public class StudentBulkImportConfirmResultDto
     {
+        public string SourceFormat { get; set; } = "CSV";
+        public string? FileName { get; set; }
         public string Message { get; set; } = string.Empty;
         public int TotalRecords { get; set; }
         public int InsertedCount { get; set; }

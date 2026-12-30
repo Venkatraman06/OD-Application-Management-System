@@ -2287,3 +2287,45 @@ button#btnResetHod:hover {
 [data-theme="light"] .bulk-import-alert.success { background: #ecfdf5; border-color: #6ee7b7; color: #065f46; }
 [data-theme="light"] .bulk-import-alert.error { background: #fef2f2; border-color: #fca5a5; color: #991b1b; }
 [data-theme="light"] .bulk-import-alert.warning { background: #fffbeb; border-color: #fcd34d; color: #92400e; }
+
+.bulk-import-format-hint {
+    margin-top: 6px;
+    font-size: 0.78rem;
+    color: var(--surface-400);
+}
+.bulk-import-file-meta {
+    margin-top: 8px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: rgba(99, 102, 241, 0.12);
+    border: 1px solid rgba(99, 102, 241, 0.3);
+    font-size: 0.82rem;
+    color: #e2e8f0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.bulk-import-file-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    background: rgba(16, 185, 129, 0.18);
+    color: #6ee7b7;
+    border: 1px solid rgba(16, 185, 129, 0.35);
+}
+[data-theme="light"] .bulk-import-format-hint { color: #475569; }
+[data-theme="light"] .bulk-import-file-meta {
+    background: #eef2ff;
+    border-color: #c7d2fe;
+    color: #1e293b;
+}
+[data-theme="light"] .bulk-import-file-badge {
+    background: #dcfce7;
+    color: #15803d;
+    border-color: #86efac;
+}

@@ -4208,7 +4208,7 @@ function initAdminApp() {
     });
 })();
 
-// ── Bulk Student CSV Import Modal ──
+// ── Bulk Student Import Modal (CSV & Excel .xlsx) ──
 (function initBulkStudentCsvImport() {
     const openBtn = document.getElementById('openBulkStudentImportBtn');
     const overlay = document.getElementById('studentBulkImportOverlay');
@@ -4217,6 +4217,7 @@ function initAdminApp() {
     const closeBtn = document.getElementById('bulkImportCloseBtn');
     const cancelBtn = document.getElementById('bulkImportCancelBtn');
     const fileInput = document.getElementById('bulkImportCsvFile');
+    const selectedFileInfo = document.getElementById('bulkImportSelectedFileInfo');
     const previewBtn = document.getElementById('bulkImportPreviewBtn');
     const alertBox = document.getElementById('bulkImportStatusAlert');
     const previewSec = document.getElementById('bulkImportPreviewSection');
@@ -4225,7 +4226,7 @@ function initAdminApp() {
     const confirmCheck = document.getElementById('bulkImportConfirmCheck');
     const confirmBtn = document.getElementById('bulkImportConfirmBtn');
 
-    let latestCsvText = '';
+    let latestSelectedFile = null;
     let latestPreviewOkToImport = false;
 
     function escHtml(s) {
@@ -4234,6 +4235,37 @@ function initAdminApp() {
             .replace(/</g, '&lt;')
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;');
+    }
+
+    function detectSupportedFileInfo(file) {
+        if (!file) return null;
+        const name = String(file.name || '').trim();
+        const lower = name.toLowerCase();
+        if (lower.endsWith('.xlsx')) {
+            return { ok: true, format: 'Excel (.xlsx)', ext: '.xlsx', name };
+        }
+        if (lower.endsWith('.csv')) {
+            return { ok: true, format: 'CSV (.csv)', ext: '.csv', name };
+        }
+        if (lower.endsWith('.xls')) {
+            return { ok: false, error: 'Legacy .xls format is not supported. Supported formats: CSV and Excel (.xlsx).', name };
+        }
+        return { ok: false, error: 'Unsupported file format. Supported formats: CSV and Excel (.xlsx).', name };
+    }
+
+    function renderSelectedFileInfo(file) {
+        if (!selectedFileInfo) return;
+        const info = detectSupportedFileInfo(file);
+        if (!info) {
+            selectedFileInfo.style.display = 'none';
+            selectedFileInfo.innerHTML = '';
+            return;
+        }
+        const kb = Math.max(1, Math.round((file.size || 0) / 1024));
+        selectedFileInfo.style.display = 'flex';
+        selectedFileInfo.innerHTML = info.ok
+            ? `<span><strong>Selected:</strong> ${escHtml(info.name)} (${kb} KB)</span><span class="bulk-import-file-badge">${escHtml(info.format)}</span>`
+            : `<span><strong>Selected:</strong> ${escHtml(info.name)} (${kb} KB)</span><span class="bulk-import-file-badge" style="background:rgba(239,68,68,0.18);color:#fca5a5;border-color:rgba(239,68,68,0.35);">Unsupported</span>`;
     }
 
     function setAlert(kind, text) {
@@ -4249,9 +4281,10 @@ function initAdminApp() {
     }
 
     function resetState() {
-        latestCsvText = '';
+        latestSelectedFile = null;
         latestPreviewOkToImport = false;
         if (fileInput) fileInput.value = '';
+        renderSelectedFileInfo(null);
         setAlert('', '');
         previewSec.style.display = 'none';
         if (tbody) tbody.innerHTML = '';
@@ -4261,8 +4294,26 @@ function initAdminApp() {
     }
 
     function updateConfirmButtonState() {
-        confirmBtn.disabled = !(latestPreviewOkToImport && confirmCheck.checked);
+        confirmBtn.disabled = !(latestPreviewOkToImport && confirmCheck.checked && latestSelectedFile);
     }
+
+    fileInput?.addEventListener('change', () => {
+        const file = fileInput.files?.[0] || null;
+        latestSelectedFile = file;
+        latestPreviewOkToImport = false;
+        confirmCheck.checked = false;
+        previewSec.style.display = 'none';
+        if (tbody) tbody.innerHTML = '';
+        if (mappingBox) mappingBox.innerHTML = '';
+        renderSelectedFileInfo(file);
+        const info = detectSupportedFileInfo(file);
+        if (info && !info.ok) {
+            setAlert('error', info.error);
+        } else {
+            setAlert('', '');
+        }
+        updateConfirmButtonState();
+    });
 
     openBtn.addEventListener('click', () => {
         resetState();
@@ -4291,19 +4342,26 @@ function initAdminApp() {
     }
 
     previewBtn?.addEventListener('click', async () => {
-        const file = fileInput?.files?.[0];
+        const file = fileInput?.files?.[0] || latestSelectedFile;
         if (!file) {
-            setAlert('error', 'Please select a CSV file first.');
+            setAlert('error', 'Please select a CSV or Excel (.xlsx) file first.');
             return;
         }
+        const info = detectSupportedFileInfo(file);
+        if (info && !info.ok) {
+            setAlert('error', info.error);
+            return;
+        }
+
         previewBtn.disabled = true;
         confirmBtn.disabled = true;
         confirmCheck.checked = false;
         latestPreviewOkToImport = false;
+        latestSelectedFile = file;
+        renderSelectedFileInfo(file);
         setAlert('', '');
 
         try {
-            latestCsvText = await file.text();
             const fd = new FormData();
             fd.append('file', file);
             const res = await adminFetch(`${API_BASE}/api/Admin/Students/BulkImport/Preview`, {
@@ -4312,7 +4370,7 @@ function initAdminApp() {
             });
             const data = await res.json().catch(() => null);
             if (!res.ok || !data) {
-                setAlert('error', data?.message || 'Failed to validate CSV file.');
+                setAlert('error', data?.message || 'Failed to validate uploaded file.');
                 previewSec.style.display = 'none';
                 return;
             }
@@ -4333,35 +4391,40 @@ function initAdminApp() {
             (data.newRecords || []).forEach(r => {
                 rowsHtml.push(`<tr><td>${escHtml(r.rowNumber)}</td><td><span style="color:#34d399;font-weight:600;">New</span></td><td>${escHtml(r.registerNumber)}</td><td>${escHtml(r.name)}</td><td>${escHtml(r.department)} ${escHtml(r.category)} Y${escHtml(r.year)} ${escHtml(r.section)} (Sem ${escHtml(r.semester)})</td><td>${escHtml(r.email || '')}</td></tr>`);
             });
-            tbody.innerHTML = rowsHtml.join('') || '<tr><td colspan="6" class="table-empty">No rows in CSV.</td></tr>';
+            tbody.innerHTML = rowsHtml.join('') || '<tr><td colspan="6" class="table-empty">No rows found in uploaded file.</td></tr>';
             previewSec.style.display = 'block';
 
+            const fmtLabel = data.sourceFormat || info?.format || 'File';
             if ((data.validNewCount ?? 0) === 0) {
-                setAlert('warning', 'No new valid student records to insert (all rows are already imported or invalid).');
+                setAlert('warning', `${fmtLabel} preview: No new valid student records to insert (${data.duplicateCount ?? 0} duplicate(s), ${data.invalidCount ?? 0} invalid row(s)).`);
             } else if (!data.departmentCheckPassed) {
                 setAlert('error', 'Department / Class Staff / HOD verification failed. Review the mapping details above before importing.');
             } else {
                 latestPreviewOkToImport = true;
-                setAlert('success', `Preview ready: ${data.validNewCount} new student(s) verified and ready for import.`);
+                const invalidNote = (data.invalidCount ?? 0) > 0 ? ` (${data.invalidCount} invalid row(s) flagged below will be skipped)` : '';
+                setAlert('success', `${fmtLabel} preview ready: ${data.validNewCount} new student(s) verified and ready for import${invalidNote}.`);
             }
             updateConfirmButtonState();
         } catch (err) {
             console.error(err);
-            setAlert('error', 'Network error while previewing CSV.');
+            setAlert('error', 'Network error while previewing file.');
         } finally {
             previewBtn.disabled = false;
         }
     });
 
     confirmBtn?.addEventListener('click', async () => {
-        if (!latestCsvText || !confirmCheck.checked || !latestPreviewOkToImport) return;
+        const file = latestSelectedFile || fileInput?.files?.[0];
+        if (!file || !confirmCheck.checked || !latestPreviewOkToImport) return;
         confirmBtn.disabled = true;
         previewBtn.disabled = true;
         try {
+            const fd = new FormData();
+            fd.append('file', file);
+            fd.append('confirmImport', 'true');
             const res = await adminFetch(`${API_BASE}/api/Admin/Students/BulkImport/Confirm`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ csvContent: latestCsvText, confirmImport: true })
+                body: fd
             });
             const payload = await res.json().catch(() => null);
             const data = payload?.result || payload;
