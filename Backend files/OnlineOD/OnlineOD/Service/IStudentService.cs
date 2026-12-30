@@ -15,5 +15,7 @@ namespace OnlineOD.Service
         Task<List<Student>> GetStudentsBySectionAsync(string department, string? section, int? year = null, string? category = null);
         Task<Student?> ToggleStudentStatusAsync(int studentId, int staffId);
         Task<List<StudentOdHistoryDto>> GetStudentsOdHistoryAsync(string? department = null, string? section = null, int? year = null, string? category = null);
+        Task<StudentBulkImportPreviewResultDto> PreviewBulkStudentImportAsync(string csvContent, CancellationToken cancellationToken = default);
+        Task<(bool Success, string? ErrorMessage, StudentBulkImportConfirmResultDto Result)> ConfirmBulkStudentImportAsync(string csvContent, bool confirmImport, CancellationToken cancellationToken = default);
     }
 }

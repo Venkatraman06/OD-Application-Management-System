@@ -213,7 +213,11 @@
                                     <select id="studentSectionFilter" class="admin-search" style="min-width:100px;cursor:pointer;" title="Filter by Section">
                                         <option value="">All Sections</option>
                                     </select>
-                                    <button type="button" class="btn-primary" id="openAddStudentModalBtn" style="display:inline-flex;align-items:center;gap:6px;padding:9px 16px;font-size:0.84rem;white-space:nowrap;margin-left:auto;">
+                                    <button type="button" class="btn-secondary" id="openBulkStudentImportBtn" style="display:inline-flex;align-items:center;gap:6px;padding:9px 14px;font-size:0.84rem;white-space:nowrap;margin-left:auto;">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                                        <span>Import CSV</span>
+                                    </button>
+                                    <button type="button" class="btn-primary" id="openAddStudentModalBtn" style="display:inline-flex;align-items:center;gap:6px;padding:9px 16px;font-size:0.84rem;white-space:nowrap;">
                                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="16" height="16"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                                         <span>Add Student</span>
                                     </button>
@@ -1135,6 +1139,61 @@
                 <button type="submit" class="btn-primary" id="studentSubmitBtn">Add Student</button>
             </div>
         </form>
+    </div>
+</div>
+
+<!-- Bulk Student CSV Import Modal -->
+<div class="modal-overlay" id="studentBulkImportOverlay">
+    <div class="modal-box bulk-import-modal-box">
+        <div class="user-modal-header">
+            <h3>Bulk Import Students (CSV)</h3>
+            <button type="button" class="user-modal-close" id="bulkImportCloseBtn" aria-label="Close">&times;</button>
+        </div>
+        <p class="bulk-import-subtitle">
+            Upload a CSV file matching <code>NAME, REGISTER NUMBER, CATEGORY (UG/PG), DEPARTMENT, SECTION, YEAR, SEMESTER, EMAIL, PASSWORD</code>. Existing records are never overwritten.
+        </p>
+
+        <div class="form-row">
+            <label for="bulkImportCsvFile">Select CSV File</label>
+            <input type="file" id="bulkImportCsvFile" accept=".csv,text/csv" class="bulk-import-file-input">
+        </div>
+
+        <div class="bulk-import-actions-row">
+            <button type="button" class="btn-secondary" id="bulkImportPreviewBtn">Validate &amp; Preview</button>
+            <button type="button" class="btn-secondary" id="bulkImportCancelBtn">Close</button>
+        </div>
+
+        <div id="bulkImportStatusAlert" class="bulk-import-alert" style="display:none;"></div>
+
+        <div id="bulkImportPreviewSection" style="display:none;">
+            <div class="bulk-import-stats-grid">
+                <div class="bulk-import-stat"><span class="stat-label">Total Rows</span><strong id="biStatTotal">0</strong></div>
+                <div class="bulk-import-stat stat-new"><span class="stat-label">New Valid</span><strong id="biStatNew">0</strong></div>
+                <div class="bulk-import-stat stat-dup"><span class="stat-label">Duplicates (Skipped)</span><strong id="biStatDup">0</strong></div>
+                <div class="bulk-import-stat stat-invalid"><span class="stat-label">Invalid / Failed</span><strong id="biStatInvalid">0</strong></div>
+            </div>
+
+            <div id="biMappingBox" class="bulk-import-mapping-box"></div>
+
+            <div id="biTableWrap" class="table-wrap bulk-import-table-wrap">
+                <table class="admin-table">
+                    <thead>
+                        <tr>
+                            <th>Row</th><th>Status</th><th>Reg. No.</th><th>Name</th><th>Class</th><th>Detail</th>
+                        </tr>
+                    </thead>
+                    <tbody id="biPreviewTableBody"></tbody>
+                </table>
+            </div>
+
+            <div class="bulk-import-confirm-bar">
+                <label class="bulk-import-confirm-label">
+                    <input type="checkbox" id="bulkImportConfirmCheck">
+                    <span>I have reviewed the preview above and confirm inserting only the new valid student records.</span>
+                </label>
+                <button type="button" class="btn-primary" id="bulkImportConfirmBtn" disabled>Confirm &amp; Import Students</button>
+            </div>
+        </div>
     </div>
 </div>
 

@@ -22,19 +22,22 @@ namespace OnlineOD.Controllers
         private readonly ApplicationDbContext _context;
         private readonly IAdminPasswordService _passwordService;
         private readonly IJwtTokenService _jwtTokenService;
+        private readonly IStudentService _studentService;
 
         public AdminController(
             EmailService emailService,
             EmailQueue emailQueue,
             ApplicationDbContext context,
             IAdminPasswordService passwordService,
-            IJwtTokenService jwtTokenService)
+            IJwtTokenService jwtTokenService,
+            IStudentService studentService)
         {
             _emailService = emailService;
             _emailQueue = emailQueue;
             _context = context;
             _passwordService = passwordService;
             _jwtTokenService = jwtTokenService;
+            _studentService = studentService;
         }
 
         // POST /api/Admin/login
@@ -1367,6 +1370,95 @@ namespace OnlineOD.Controllers
                 .ToList();
 
             return Ok(new { sections, years });
+        }
+
+        // POST /api/Admin/Students/BulkImport/Preview
+        // Read-only validation and preview of CSV student records against live DB (duplicates + Dept/Staff/HOD mapping).
+        [HttpPost("Students/BulkImport/Preview")]
+        [RequestSizeLimit(10 * 1024 * 1024)]
+        public async Task<IActionResult> PreviewBulkStudentImport(CancellationToken cancellationToken)
+        {
+            var (ok, errorMsg, csvText, _) = await ReadBulkStudentImportPayloadAsync(cancellationToken);
+            if (!ok)
+                return BadRequest(new { message = errorMsg });
+
+            var preview = await _studentService.PreviewBulkStudentImportAsync(csvText, cancellationToken);
+            return Ok(preview);
+        }
+
+        // POST /api/Admin/Students/BulkImport/Confirm
+        // Requires explicit confirmImport = true. Transactionally inserts only new valid students using StudentService password hashing.
+        [HttpPost("Students/BulkImport/Confirm")]
+        [RequestSizeLimit(10 * 1024 * 1024)]
+        public async Task<IActionResult> ConfirmBulkStudentImport(CancellationToken cancellationToken)
+        {
+            var (ok, errorMsg, csvText, confirmImport) = await ReadBulkStudentImportPayloadAsync(cancellationToken);
+            if (!ok)
+                return BadRequest(new { message = errorMsg });
+
+            if (!confirmImport)
+                return BadRequest(new { message = "Explicit confirmation (confirmImport = true) is required before importing students." });
+
+            var (success, importError, result) = await _studentService.ConfirmBulkStudentImportAsync(csvText, confirmImport, cancellationToken);
+            if (!success)
+                return BadRequest(new { message = importError ?? result.Message, result });
+
+            return Ok(result);
+        }
+
+        private async Task<(bool Ok, string ErrorMessage, string CsvContent, bool ConfirmImport)> ReadBulkStudentImportPayloadAsync(
+            CancellationToken cancellationToken)
+        {
+            string? csvContent = null;
+            bool confirmImport = false;
+
+            if (Request.HasFormContentType)
+            {
+                var form = await Request.ReadFormAsync(cancellationToken);
+                var file = form.Files.GetFile("file") ?? form.Files.FirstOrDefault();
+                if (file != null)
+                {
+                    if (file.Length <= 0)
+                        return (false, "Uploaded CSV file is empty.", string.Empty, false);
+                    if (file.Length > 10 * 1024 * 1024)
+                        return (false, "Uploaded CSV file exceeds the 10 MB limit.", string.Empty, false);
+
+                    using var reader = new StreamReader(file.OpenReadStream());
+                    csvContent = await reader.ReadToEndAsync(cancellationToken);
+                }
+                else if (form.TryGetValue("csvContent", out var csvVals))
+                {
+                    csvContent = csvVals.ToString();
+                }
+
+                if (form.TryGetValue("confirmImport", out var confirmVals))
+                {
+                    bool.TryParse(confirmVals.ToString(), out confirmImport);
+                }
+            }
+            else
+            {
+                StudentBulkImportJsonRequestDto? jsonBody = null;
+                try
+                {
+                    jsonBody = await Request.ReadFromJsonAsync<StudentBulkImportJsonRequestDto>(cancellationToken: cancellationToken);
+                }
+                catch
+                {
+                    return (false, "Invalid request body. Send multipart/form-data (file/csvContent) or JSON { csvContent, confirmImport }.", string.Empty, false);
+                }
+
+                if (jsonBody != null)
+                {
+                    csvContent = jsonBody.CsvContent;
+                    confirmImport = jsonBody.ConfirmImport;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(csvContent))
+                return (false, "Please upload a CSV file or provide csvContent.", string.Empty, false);
+
+            return (true, string.Empty, csvContent, confirmImport);
         }
     }
 }

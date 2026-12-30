@@ -2142,3 +2142,148 @@ button#btnResetHod:hover {
     border-color: #fca5a5;
     color: #b91c1c;
 }
+
+/* ── Bulk Student CSV Import Modal ── */
+.bulk-import-modal-box {
+    max-width: 820px !important;
+    width: 96% !important;
+    max-height: 92vh;
+    overflow-y: auto;
+    text-align: left !important;
+    padding: 22px !important;
+}
+.bulk-import-subtitle {
+    margin: 4px 0 14px;
+    font-size: 0.84rem;
+    color: var(--surface-400);
+    line-height: 1.5;
+}
+.bulk-import-file-input {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: var(--radius-md);
+    border: 1px dashed rgba(99, 102, 241, 0.45);
+    background: rgba(15, 23, 42, 0.5);
+    color: #e2e8f0;
+    font-size: 0.85rem;
+}
+.bulk-import-actions-row {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 12px;
+    margin-bottom: 14px;
+}
+.bulk-import-alert {
+    padding: 10px 14px;
+    border-radius: 10px;
+    font-size: 0.84rem;
+    margin-bottom: 14px;
+    border: 1px solid transparent;
+}
+.bulk-import-alert.success {
+    background: rgba(16, 185, 129, 0.14);
+    border-color: rgba(16, 185, 129, 0.35);
+    color: #6ee7b7;
+}
+.bulk-import-alert.error {
+    background: rgba(239, 68, 68, 0.14);
+    border-color: rgba(239, 68, 68, 0.35);
+    color: #fca5a5;
+}
+.bulk-import-alert.warning {
+    background: rgba(245, 158, 11, 0.14);
+    border-color: rgba(245, 158, 11, 0.35);
+    color: #fcd34d;
+}
+.bulk-import-stats-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 12px;
+}
+.bulk-import-stat {
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: rgba(15, 23, 42, 0.65);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+.bulk-import-stat .stat-label {
+    font-size: 0.74rem;
+    color: var(--surface-400);
+}
+.bulk-import-stat strong {
+    font-size: 1.15rem;
+    color: #f8fafc;
+}
+.bulk-import-stat.stat-new strong { color: #34d399; }
+.bulk-import-stat.stat-dup strong { color: #fbbf24; }
+.bulk-import-stat.stat-invalid strong { color: #f87171; }
+.bulk-import-mapping-box {
+    padding: 11px 14px;
+    border-radius: 10px;
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    font-size: 0.82rem;
+    color: #cbd5e1;
+    margin-bottom: 12px;
+    line-height: 1.5;
+}
+.bulk-import-table-wrap {
+    max-height: 240px;
+    overflow-y: auto;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 10px;
+    margin-bottom: 14px;
+}
+.bulk-import-confirm-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding-top: 12px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.bulk-import-confirm-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.83rem;
+    color: #e2e8f0;
+    cursor: pointer;
+    flex: 1 1 280px;
+}
+@media (max-width: 720px) {
+    .bulk-import-stats-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .bulk-import-confirm-bar {
+        flex-direction: column;
+        align-items: stretch;
+    }
+}
+[data-theme="light"] .bulk-import-file-input {
+    background: #f8fafc;
+    color: #0f172a;
+    border-color: #818cf8;
+}
+[data-theme="light"] .bulk-import-stat,
+[data-theme="light"] .bulk-import-mapping-box {
+    background: #f8fafc;
+    border-color: #e2e8f0;
+    color: #334155;
+}
+[data-theme="light"] .bulk-import-stat strong { color: #0f172a; }
+[data-theme="light"] .bulk-import-stat.stat-new strong { color: #059669; }
+[data-theme="light"] .bulk-import-stat.stat-dup strong { color: #d97706; }
+[data-theme="light"] .bulk-import-stat.stat-invalid strong { color: #dc2626; }
+[data-theme="light"] .bulk-import-confirm-label { color: #334155; }
+[data-theme="light"] .bulk-import-table-wrap,
+[data-theme="light"] .bulk-import-confirm-bar { border-color: #e2e8f0; }
+[data-theme="light"] .bulk-import-alert.success { background: #ecfdf5; border-color: #6ee7b7; color: #065f46; }
+[data-theme="light"] .bulk-import-alert.error { background: #fef2f2; border-color: #fca5a5; color: #991b1b; }
+[data-theme="light"] .bulk-import-alert.warning { background: #fffbeb; border-color: #fcd34d; color: #92400e; }

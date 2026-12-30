@@ -48,13 +48,25 @@ namespace OnlineOD.Service
         // Add new student
         public async Task<Student> AddStudentAsync(Student student)
         {
-            if (!string.IsNullOrWhiteSpace(student.Password))
-            {
-                student.Password = _passwordHasher.HashPassword(student, student.Password);
-            }
+            ApplyNewStudentDefaultsAndHashPassword(student, student.Password);
             _context.Students.Add(student);
             await _context.SaveChangesAsync();
             return student;
+        }
+
+        private void ApplyNewStudentDefaultsAndHashPassword(Student student, string? rawPassword)
+        {
+            student.Name = (student.Name ?? string.Empty).Trim();
+            student.RegisterNumber = (student.RegisterNumber ?? string.Empty).Trim();
+            student.Department = (student.Department ?? string.Empty).Trim();
+            student.Section = string.IsNullOrWhiteSpace(student.Section) ? null : student.Section.Trim();
+            student.Category = string.IsNullOrWhiteSpace(student.Category) ? "UG" : student.Category.Trim().ToUpperInvariant();
+            student.Email = string.IsNullOrWhiteSpace(student.Email) ? null : student.Email.Trim();
+
+            if (!string.IsNullOrWhiteSpace(rawPassword))
+            {
+                student.Password = _passwordHasher.HashPassword(student, rawPassword);
+            }
         }
 
         // Update existing student
@@ -426,6 +438,655 @@ namespace OnlineOD.Service
             }
 
             return result;
+        }
+
+        private sealed class ParsedBulkStudentRow
+        {
+            public int RowNumber { get; init; }
+            public string Name { get; init; } = string.Empty;
+            public string RegisterNumber { get; init; } = string.Empty;
+            public string Category { get; init; } = "UG";
+            public string Department { get; init; } = string.Empty;
+            public string Section { get; init; } = string.Empty;
+            public int Year { get; init; }
+            public int Semester { get; init; }
+            public string? Email { get; init; }
+            public DateTime? Dob { get; init; }
+            public string Password { get; init; } = string.Empty;
+        }
+
+        private sealed class BulkCsvParseOutcome
+        {
+            public int TotalRecords { get; init; }
+            public List<ParsedBulkStudentRow> ValidParsedRows { get; init; } = new();
+            public List<StudentBulkImportDuplicateRowDto> InFileDuplicates { get; init; } = new();
+            public List<StudentBulkImportInvalidRowDto> InvalidRows { get; init; } = new();
+            public List<string> Warnings { get; init; } = new();
+        }
+
+        public async Task<StudentBulkImportPreviewResultDto> PreviewBulkStudentImportAsync(
+            string csvContent,
+            CancellationToken cancellationToken = default)
+        {
+            var analysis = await AnalyzeBulkImportAsync(csvContent, cancellationToken);
+            return new StudentBulkImportPreviewResultDto
+            {
+                TotalRecords = analysis.TotalRecords,
+                ValidNewCount = analysis.NewRows.Count,
+                DuplicateCount = analysis.Duplicates.Count,
+                InvalidCount = analysis.InvalidRows.Count,
+                DepartmentCheckPassed = analysis.DepartmentCheckPassed,
+                ExistingDepartmentsInDb = analysis.ExistingDepartmentsInDb,
+                ClassMappings = analysis.ClassMappings,
+                NewRecords = analysis.NewRows.Select(r => new StudentBulkImportPreviewRowDto
+                {
+                    RowNumber = r.RowNumber,
+                    Name = r.Name,
+                    RegisterNumber = r.RegisterNumber,
+                    Category = r.Category,
+                    Department = r.Department,
+                    Section = r.Section,
+                    Year = r.Year,
+                    Semester = r.Semester,
+                    Email = r.Email,
+                    Dob = r.Dob,
+                    PasswordProvided = !string.IsNullOrWhiteSpace(r.Password)
+                }).ToList(),
+                DuplicateRecords = analysis.Duplicates,
+                InvalidRecords = analysis.InvalidRows,
+                Warnings = analysis.Warnings
+            };
+        }
+
+        public async Task<(bool Success, string? ErrorMessage, StudentBulkImportConfirmResultDto Result)> ConfirmBulkStudentImportAsync(
+            string csvContent,
+            bool confirmImport,
+            CancellationToken cancellationToken = default)
+        {
+            if (!confirmImport)
+            {
+                return (false, "Explicit confirmation (confirmImport = true) is required before inserting students.", new StudentBulkImportConfirmResultDto
+                {
+                    Message = "Import cancelled: explicit confirmation is required."
+                });
+            }
+
+            var preCheck = ParseBulkStudentCsv(csvContent);
+            if (preCheck.TotalRecords == 0)
+            {
+                var emptyResult = new StudentBulkImportConfirmResultDto
+                {
+                    Message = preCheck.Warnings.FirstOrDefault() ?? "CSV contains no student rows to import.",
+                    Warnings = preCheck.Warnings
+                };
+                return (false, emptyResult.Message, emptyResult);
+            }
+
+            var strategy = _context.Database.CreateExecutionStrategy();
+            return await strategy.ExecuteAsync<(bool Success, string? ErrorMessage, StudentBulkImportConfirmResultDto Result)>(async () =>
+            {
+                _context.ChangeTracker.Clear();
+                using var tx = await _context.Database.BeginTransactionAsync(cancellationToken);
+                try
+                {
+                    var analysis = await AnalyzeBulkImportAsync(csvContent, cancellationToken);
+
+                    if (analysis.NewRows.Count == 0)
+                    {
+                        await tx.RollbackAsync(cancellationToken);
+                        var noNewMsg = analysis.Duplicates.Count > 0 && analysis.InvalidRows.Count == 0
+                            ? $"No new students to insert. All {analysis.Duplicates.Count} record(s) already exist or are duplicates and were safely skipped."
+                            : "No valid new students found to insert.";
+                        return (true, null, new StudentBulkImportConfirmResultDto
+                        {
+                            Message = noNewMsg,
+                            TotalRecords = analysis.TotalRecords,
+                            InsertedCount = 0,
+                            SkippedDuplicateCount = analysis.Duplicates.Count,
+                            FailedCount = analysis.InvalidRows.Count,
+                            DepartmentCheckPassed = analysis.DepartmentCheckPassed,
+                            ClassMappings = analysis.ClassMappings,
+                            ImportedRows = new List<StudentBulkImportImportedRowDto>(),
+                            SkippedDuplicates = analysis.Duplicates,
+                            FailedRows = analysis.InvalidRows,
+                            Warnings = analysis.Warnings
+                        });
+                    }
+
+                    if (!analysis.DepartmentCheckPassed)
+                    {
+                        await tx.RollbackAsync(cancellationToken);
+                        var deptIssues = analysis.ClassMappings
+                            .SelectMany(m => m.Warnings)
+                            .Concat(analysis.Warnings)
+                            .Distinct()
+                            .ToList();
+                        var msg = deptIssues.Count > 0
+                            ? string.Join(" ", deptIssues)
+                            : "Department / Class Staff / HOD mapping verification failed. No records were inserted.";
+
+                        return (false, msg, new StudentBulkImportConfirmResultDto
+                        {
+                            Message = msg,
+                            TotalRecords = analysis.TotalRecords,
+                            InsertedCount = 0,
+                            SkippedDuplicateCount = analysis.Duplicates.Count,
+                            FailedCount = analysis.InvalidRows.Count,
+                            DepartmentCheckPassed = false,
+                            ClassMappings = analysis.ClassMappings,
+                            ImportedRows = new List<StudentBulkImportImportedRowDto>(),
+                            SkippedDuplicates = analysis.Duplicates,
+                            FailedRows = analysis.InvalidRows,
+                            Warnings = analysis.Warnings
+                        });
+                    }
+
+                    var entitiesToInsert = new List<(int RowNumber, Student Entity)>(analysis.NewRows.Count);
+                    foreach (var row in analysis.NewRows)
+                    {
+                        var entity = new Student
+                        {
+                            Name = row.Name,
+                            RegisterNumber = row.RegisterNumber,
+                            Category = row.Category,
+                            Department = row.Department,
+                            Section = string.IsNullOrWhiteSpace(row.Section) ? null : row.Section,
+                            Year = row.Year,
+                            semester = row.Semester,
+                            DOB = row.Dob,
+                            Email = row.Email,
+                            IsActive = true
+                        };
+                        ApplyNewStudentDefaultsAndHashPassword(entity, row.Password);
+                        entitiesToInsert.Add((row.RowNumber, entity));
+                    }
+
+                    _context.Students.AddRange(entitiesToInsert.Select(x => x.Entity));
+                    await _context.SaveChangesAsync(cancellationToken);
+                    await tx.CommitAsync(cancellationToken);
+
+                    var importedRows = entitiesToInsert.Select(x => new StudentBulkImportImportedRowDto
+                    {
+                        RowNumber = x.RowNumber,
+                        StudentId = x.Entity.StudentId,
+                        Name = x.Entity.Name,
+                        RegisterNumber = x.Entity.RegisterNumber,
+                        Category = x.Entity.Category,
+                        Department = x.Entity.Department,
+                        Section = x.Entity.Section ?? string.Empty,
+                        Year = x.Entity.Year,
+                        Semester = x.Entity.semester
+                    }).ToList();
+
+                    return (true, null, new StudentBulkImportConfirmResultDto
+                    {
+                        Message = $"Successfully imported {importedRows.Count} new student(s). Skipped {analysis.Duplicates.Count} duplicate(s); {analysis.InvalidRows.Count} invalid row(s).",
+                        TotalRecords = analysis.TotalRecords,
+                        InsertedCount = importedRows.Count,
+                        SkippedDuplicateCount = analysis.Duplicates.Count,
+                        FailedCount = analysis.InvalidRows.Count,
+                        DepartmentCheckPassed = analysis.DepartmentCheckPassed,
+                        ClassMappings = analysis.ClassMappings,
+                        ImportedRows = importedRows,
+                        SkippedDuplicates = analysis.Duplicates,
+                        FailedRows = analysis.InvalidRows,
+                        Warnings = analysis.Warnings
+                    });
+                }
+                catch
+                {
+                    await tx.RollbackAsync(cancellationToken);
+                    throw;
+                }
+            });
+        }
+
+        private async Task<(
+            int TotalRecords,
+            List<ParsedBulkStudentRow> NewRows,
+            List<StudentBulkImportDuplicateRowDto> Duplicates,
+            List<StudentBulkImportInvalidRowDto> InvalidRows,
+            bool DepartmentCheckPassed,
+            List<string> ExistingDepartmentsInDb,
+            List<StudentBulkImportClassMappingDto> ClassMappings,
+            List<string> Warnings)> AnalyzeBulkImportAsync(string csvContent, CancellationToken cancellationToken)
+        {
+            var parsed = ParseBulkStudentCsv(csvContent);
+
+            var existingStudents = await _context.Students
+                .AsNoTracking()
+                .Select(s => new
+                {
+                    s.StudentId,
+                    s.Name,
+                    s.RegisterNumber,
+                    s.Department,
+                    s.Category,
+                    s.Year,
+                    s.Section
+                })
+                .ToListAsync(cancellationToken);
+
+            var existingByReg = new Dictionary<string, (int StudentId, string Name, string Department, string Category, int Year, string? Section)>(StringComparer.OrdinalIgnoreCase);
+            foreach (var s in existingStudents)
+            {
+                var key = (s.RegisterNumber ?? string.Empty).Trim();
+                if (!string.IsNullOrEmpty(key) && !existingByReg.ContainsKey(key))
+                {
+                    existingByReg[key] = (s.StudentId, s.Name, s.Department, s.Category ?? "UG", s.Year, s.Section);
+                }
+            }
+
+            var newRows = new List<ParsedBulkStudentRow>();
+            var duplicates = new List<StudentBulkImportDuplicateRowDto>(parsed.InFileDuplicates);
+
+            foreach (var row in parsed.ValidParsedRows)
+            {
+                if (existingByReg.TryGetValue(row.RegisterNumber, out var existing))
+                {
+                    duplicates.Add(new StudentBulkImportDuplicateRowDto
+                    {
+                        RowNumber = row.RowNumber,
+                        Name = row.Name,
+                        RegisterNumber = row.RegisterNumber,
+                        Reason = "Register number already exists in the database.",
+                        ExistingStudentId = existing.StudentId,
+                        ExistingName = existing.Name,
+                        ExistingDepartment = existing.Department,
+                        ExistingCategory = existing.Category,
+                        ExistingYear = existing.Year,
+                        ExistingSection = existing.Section
+                    });
+                }
+                else
+                {
+                    newRows.Add(row);
+                }
+            }
+
+            duplicates = duplicates.OrderBy(d => d.RowNumber).ToList();
+
+            var activeHods = await _context.Hods
+                .AsNoTracking()
+                .Where(h => h.IsActive)
+                .Select(h => new { h.HodId, h.Name, h.Department, h.Category })
+                .ToListAsync(cancellationToken);
+
+            var activeStaffs = await _context.Staffs
+                .AsNoTracking()
+                .Where(s => s.IsActive)
+                .Select(s => new { s.StaffId, s.Name, s.Department, s.Category, s.Year, s.Section, s.StaffRole })
+                .ToListAsync(cancellationToken);
+
+            var existingDepartmentsInDb = existingStudents.Select(s => s.Department)
+                .Concat(activeHods.Select(h => h.Department))
+                .Concat(activeStaffs.Select(s => s.Department))
+                .Where(d => !string.IsNullOrWhiteSpace(d))
+                .Select(d => d.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(d => d, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var rowsForMapping = newRows.Count > 0 ? newRows : parsed.ValidParsedRows;
+            var classGroups = rowsForMapping
+                .GroupBy(r => (
+                    Department: r.Department.Trim(),
+                    Category: r.Category.Trim().ToUpperInvariant(),
+                    r.Year,
+                    Section: r.Section.Trim()))
+                .ToList();
+
+            var mappings = new List<StudentBulkImportClassMappingDto>();
+            var overallWarnings = new List<string>(parsed.Warnings);
+            bool allMappingsOk = classGroups.Count > 0;
+
+            foreach (var grp in classGroups)
+            {
+                var dept = grp.Key.Department;
+                var cat = grp.Key.Category;
+                var year = grp.Key.Year;
+                var sec = grp.Key.Section;
+
+                var matchedHods = activeHods
+                    .Where(h => string.Equals((h.Department ?? string.Empty).Trim(), dept, StringComparison.OrdinalIgnoreCase))
+                    .Select(h => new StudentBulkImportMatchedHodDto
+                    {
+                        HodId = h.HodId,
+                        Name = h.Name,
+                        Department = h.Department ?? string.Empty,
+                        Category = h.Category ?? "UG"
+                    })
+                    .ToList();
+
+                var matchedStaff = activeStaffs
+                    .Where(s =>
+                    {
+                        var roleTrim = (s.StaffRole ?? string.Empty).Trim();
+                        bool isClassCoord = string.IsNullOrEmpty(roleTrim)
+                            || string.Equals(roleTrim, "Class Coordinator", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(roleTrim, "Class & Event Coordinator", StringComparison.OrdinalIgnoreCase);
+                        if (!isClassCoord) return false;
+
+                        bool deptOk = string.Equals((s.Department ?? string.Empty).Trim(), dept, StringComparison.OrdinalIgnoreCase);
+                        bool catOk = string.Equals((s.Category ?? "UG").Trim(), cat, StringComparison.OrdinalIgnoreCase);
+                        bool yearOk = !s.Year.HasValue || s.Year.Value <= 0 || s.Year.Value == year;
+                        bool secOk = string.IsNullOrWhiteSpace(s.Section) || string.Equals(s.Section.Trim(), sec, StringComparison.OrdinalIgnoreCase);
+                        return deptOk && catOk && yearOk && secOk;
+                    })
+                    .Select(s => new StudentBulkImportMatchedStaffDto
+                    {
+                        StaffId = s.StaffId,
+                        Name = s.Name,
+                        Department = s.Department ?? string.Empty,
+                        Category = s.Category ?? "UG",
+                        Year = s.Year,
+                        Section = s.Section,
+                        StaffRole = string.IsNullOrWhiteSpace(s.StaffRole) ? "Class Coordinator" : s.StaffRole
+                    })
+                    .ToList();
+
+                var classWarnings = new List<string>();
+                bool hodExact = matchedHods.Any(h => string.Equals(h.Department.Trim(), dept, StringComparison.Ordinal));
+                bool staffExact = matchedStaff.Any(s => string.Equals(s.Department.Trim(), dept, StringComparison.Ordinal));
+
+                if (matchedHods.Count == 0)
+                {
+                    classWarnings.Add($"No active HOD found with Department '{dept}'. Existing DB departments: [{string.Join(", ", existingDepartmentsInDb)}].");
+                }
+                else if (!hodExact)
+                {
+                    classWarnings.Add($"HOD Department case differs from CSV '{dept}' (found: '{string.Join("', '", matchedHods.Select(h => h.Department).Distinct())}').");
+                }
+
+                if (matchedStaff.Count == 0)
+                {
+                    classWarnings.Add($"No active Class Coordinator Staff found for Department '{dept}', Category '{cat}', Year {year}, Section '{sec}'.");
+                }
+                else if (!staffExact)
+                {
+                    classWarnings.Add($"Class Staff Department case differs from CSV '{dept}' (found: '{string.Join("', '", matchedStaff.Select(s => s.Department).Distinct())}').");
+                }
+
+                bool mappingVerified = matchedHods.Count > 0 && hodExact && matchedStaff.Count > 0 && staffExact;
+                if (!mappingVerified)
+                    allMappingsOk = false;
+
+                mappings.Add(new StudentBulkImportClassMappingDto
+                {
+                    Department = dept,
+                    Category = cat,
+                    Year = year,
+                    Section = sec,
+                    RecordCount = grp.Count(),
+                    HodMatched = matchedHods.Count > 0,
+                    HodDepartmentExactCaseMatch = hodExact,
+                    MatchedHods = matchedHods,
+                    ClassStaffMatched = matchedStaff.Count > 0,
+                    ClassStaffExactCaseMatch = staffExact,
+                    MatchedClassStaff = matchedStaff,
+                    MappingVerified = mappingVerified,
+                    Warnings = classWarnings
+                });
+            }
+
+            if (classGroups.Count == 0 && newRows.Count == 0 && parsed.ValidParsedRows.Count == 0)
+            {
+                allMappingsOk = false;
+            }
+
+            return (
+                parsed.TotalRecords,
+                newRows,
+                duplicates,
+                parsed.InvalidRows,
+                allMappingsOk,
+                existingDepartmentsInDb,
+                mappings,
+                overallWarnings
+            );
+        }
+
+        private static BulkCsvParseOutcome ParseBulkStudentCsv(string csvContent)
+        {
+            if (string.IsNullOrWhiteSpace(csvContent))
+            {
+                return new BulkCsvParseOutcome
+                {
+                    Warnings = new List<string> { "CSV content is empty." }
+                };
+            }
+
+            var cleaned = csvContent.TrimStart('\uFEFF');
+            var rawLines = cleaned
+                .Split(new[] { "\r\n", "\n" }, StringSplitOptions.None)
+                .ToList();
+
+            while (rawLines.Count > 0 && string.IsNullOrWhiteSpace(rawLines[^1]))
+                rawLines.RemoveAt(rawLines.Count - 1);
+
+            if (rawLines.Count < 2)
+            {
+                return new BulkCsvParseOutcome
+                {
+                    Warnings = new List<string> { "CSV must include a header row and at least one student data row." }
+                };
+            }
+
+            static string NormalizeHeader(string h)
+            {
+                var sb = new System.Text.StringBuilder(h.Length);
+                foreach (var ch in h.Trim().ToLowerInvariant())
+                {
+                    if (char.IsLetterOrDigit(ch)) sb.Append(ch);
+                }
+                return sb.ToString();
+            }
+
+            var headerCols = SplitCsvLine(rawLines[0]);
+            var colIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < headerCols.Count; i++)
+            {
+                var norm = NormalizeHeader(headerCols[i]);
+                if (!string.IsNullOrEmpty(norm) && !colIndex.ContainsKey(norm))
+                    colIndex[norm] = i;
+            }
+
+            int FindCol(params string[] aliases)
+            {
+                foreach (var a in aliases)
+                {
+                    if (colIndex.TryGetValue(a, out var idx))
+                        return idx;
+                }
+                return -1;
+            }
+
+            int idxName = FindCol("name", "studentname");
+            int idxReg = FindCol("registernumber", "regno", "register");
+            int idxCat = FindCol("categoryugpg", "category");
+            int idxDept = FindCol("department", "dept");
+            int idxSec = FindCol("section", "sec");
+            int idxYear = FindCol("year");
+            int idxSem = FindCol("semester", "sem");
+            int idxEmail = FindCol("email", "emailid");
+            int idxPass = FindCol("password");
+            int idxDob = FindCol("dob", "dateofbirth");
+
+            var warnings = new List<string>();
+            if (idxName < 0 || idxReg < 0 || idxDept < 0 || idxYear < 0 || idxSem < 0 || idxPass < 0)
+            {
+                warnings.Add("CSV header is missing one or more required columns (NAME, REGISTER NUMBER, DEPARTMENT, YEAR, SEMESTER, PASSWORD).");
+                return new BulkCsvParseOutcome
+                {
+                    TotalRecords = rawLines.Count - 1,
+                    Warnings = warnings
+                };
+            }
+
+            var validRows = new List<ParsedBulkStudentRow>();
+            var inFileDuplicates = new List<StudentBulkImportDuplicateRowDto>();
+            var invalidRows = new List<StudentBulkImportInvalidRowDto>();
+            var firstSeenRowByReg = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            int totalDataRows = 0;
+
+            for (int lineIdx = 1; lineIdx < rawLines.Count; lineIdx++)
+            {
+                var line = rawLines[lineIdx];
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                totalDataRows++;
+                int rowNum = lineIdx + 1;
+
+                var cols = SplitCsvLine(line);
+                string GetVal(int idx) => (idx >= 0 && idx < cols.Count) ? cols[idx].Trim() : string.Empty;
+
+                var name = GetVal(idxName);
+                var reg = GetVal(idxReg);
+                var catRaw = GetVal(idxCat);
+                var dept = GetVal(idxDept);
+                var sec = GetVal(idxSec);
+                var yearRaw = GetVal(idxYear);
+                var semRaw = GetVal(idxSem);
+                var email = GetVal(idxEmail);
+                var password = GetVal(idxPass);
+                var dobRaw = GetVal(idxDob);
+
+                var rowErrors = new List<string>();
+                if (string.IsNullOrWhiteSpace(name)) rowErrors.Add("NAME is required.");
+                if (string.IsNullOrWhiteSpace(reg)) rowErrors.Add("REGISTER NUMBER is required.");
+
+                var cat = string.IsNullOrWhiteSpace(catRaw) ? "UG" : catRaw.Trim().ToUpperInvariant();
+                if (cat != "UG" && cat != "PG") rowErrors.Add($"Invalid CATEGORY '{catRaw}' (expected UG or PG).");
+
+                if (string.IsNullOrWhiteSpace(dept)) rowErrors.Add("DEPARTMENT is required.");
+
+                if (!int.TryParse(yearRaw, out int year) || year < 1 || year > 5)
+                    rowErrors.Add($"Invalid YEAR '{yearRaw}' (expected 1-5).");
+
+                if (!int.TryParse(semRaw, out int semester) || semester < 1 || semester > 10)
+                    rowErrors.Add($"Invalid SEMESTER '{semRaw}' (expected 1-10).");
+
+                if (!string.IsNullOrWhiteSpace(email))
+                {
+                    try
+                    {
+                        var mail = new System.Net.Mail.MailAddress(email);
+                        if (!string.Equals(mail.Address, email, StringComparison.OrdinalIgnoreCase) || !email.Contains('.'))
+                            rowErrors.Add($"Invalid EMAIL '{email}'.");
+                    }
+                    catch
+                    {
+                        rowErrors.Add($"Invalid EMAIL '{email}'.");
+                    }
+                }
+
+                DateTime? parsedDob = null;
+                if (!string.IsNullOrWhiteSpace(dobRaw))
+                {
+                    if (DateTime.TryParse(dobRaw, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var dt))
+                        parsedDob = dt;
+                    else
+                        rowErrors.Add($"Invalid DOB '{dobRaw}'.");
+                }
+
+                if (string.IsNullOrWhiteSpace(password))
+                    rowErrors.Add("PASSWORD is required for new students.");
+
+                if (rowErrors.Count > 0)
+                {
+                    invalidRows.Add(new StudentBulkImportInvalidRowDto
+                    {
+                        RowNumber = rowNum,
+                        Name = name,
+                        RegisterNumber = reg,
+                        Errors = rowErrors
+                    });
+                    continue;
+                }
+
+                if (firstSeenRowByReg.TryGetValue(reg, out var firstRow))
+                {
+                    inFileDuplicates.Add(new StudentBulkImportDuplicateRowDto
+                    {
+                        RowNumber = rowNum,
+                        Name = name,
+                        RegisterNumber = reg,
+                        Reason = $"Duplicate register number within CSV (first seen at row {firstRow})."
+                    });
+                    continue;
+                }
+
+                firstSeenRowByReg[reg] = rowNum;
+                validRows.Add(new ParsedBulkStudentRow
+                {
+                    RowNumber = rowNum,
+                    Name = name,
+                    RegisterNumber = reg,
+                    Category = cat,
+                    Department = dept,
+                    Section = sec,
+                    Year = year,
+                    Semester = semester,
+                    Email = string.IsNullOrWhiteSpace(email) ? null : email,
+                    Dob = parsedDob,
+                    Password = password
+                });
+            }
+
+            return new BulkCsvParseOutcome
+            {
+                TotalRecords = totalDataRows,
+                ValidParsedRows = validRows,
+                InFileDuplicates = inFileDuplicates,
+                InvalidRows = invalidRows,
+                Warnings = warnings
+            };
+        }
+
+        private static List<string> SplitCsvLine(string line)
+        {
+            var fields = new List<string>();
+            var current = new System.Text.StringBuilder();
+            bool inQuotes = false;
+
+            for (int i = 0; i < line.Length; i++)
+            {
+                char c = line[i];
+                if (inQuotes)
+                {
+                    if (c == '"')
+                    {
+                        if (i + 1 < line.Length && line[i + 1] == '"')
+                        {
+                            current.Append('"');
+                            i++;
+                        }
+                        else
+                        {
+                            inQuotes = false;
+                        }
+                    }
+                    else
+                    {
+                        current.Append(c);
+                    }
+                }
+                else if (c == '"')
+                {
+                    inQuotes = true;
+                }
+                else if (c == ',')
+                {
+                    fields.Add(current.ToString());
+                    current.Clear();
+                }
+                else
+                {
+                    current.Append(c);
+                }
+            }
+
+            fields.Add(current.ToString());
+            return fields;
         }
     }
 }

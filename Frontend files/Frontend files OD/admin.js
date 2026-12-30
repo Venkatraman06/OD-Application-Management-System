@@ -4207,3 +4207,200 @@ function initAdminApp() {
         });
     });
 })();
+
+// ── Bulk Student CSV Import Modal ──
+(function initBulkStudentCsvImport() {
+    const openBtn = document.getElementById('openBulkStudentImportBtn');
+    const overlay = document.getElementById('studentBulkImportOverlay');
+    if (!openBtn || !overlay) return;
+
+    const closeBtn = document.getElementById('bulkImportCloseBtn');
+    const cancelBtn = document.getElementById('bulkImportCancelBtn');
+    const fileInput = document.getElementById('bulkImportCsvFile');
+    const previewBtn = document.getElementById('bulkImportPreviewBtn');
+    const alertBox = document.getElementById('bulkImportStatusAlert');
+    const previewSec = document.getElementById('bulkImportPreviewSection');
+    const mappingBox = document.getElementById('biMappingBox');
+    const tbody = document.getElementById('biPreviewTableBody');
+    const confirmCheck = document.getElementById('bulkImportConfirmCheck');
+    const confirmBtn = document.getElementById('bulkImportConfirmBtn');
+
+    let latestCsvText = '';
+    let latestPreviewOkToImport = false;
+
+    function escHtml(s) {
+        return String(s ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function setAlert(kind, text) {
+        if (!text) {
+            alertBox.style.display = 'none';
+            alertBox.textContent = '';
+            alertBox.className = 'bulk-import-alert';
+            return;
+        }
+        alertBox.className = `bulk-import-alert ${kind}`;
+        alertBox.textContent = text;
+        alertBox.style.display = 'block';
+    }
+
+    function resetState() {
+        latestCsvText = '';
+        latestPreviewOkToImport = false;
+        if (fileInput) fileInput.value = '';
+        setAlert('', '');
+        previewSec.style.display = 'none';
+        if (tbody) tbody.innerHTML = '';
+        if (mappingBox) mappingBox.innerHTML = '';
+        if (confirmCheck) confirmCheck.checked = false;
+        if (confirmBtn) confirmBtn.disabled = true;
+    }
+
+    function updateConfirmButtonState() {
+        confirmBtn.disabled = !(latestPreviewOkToImport && confirmCheck.checked);
+    }
+
+    openBtn.addEventListener('click', () => {
+        resetState();
+        overlay.classList.add('active');
+    });
+    closeBtn?.addEventListener('click', () => overlay.classList.remove('active'));
+    cancelBtn?.addEventListener('click', () => overlay.classList.remove('active'));
+    overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) overlay.classList.remove('active');
+    });
+    confirmCheck?.addEventListener('change', updateConfirmButtonState);
+
+    function renderClassMappings(mappings) {
+        if (!Array.isArray(mappings) || mappings.length === 0) {
+            return '<em>No valid student class records detected.</em>';
+        }
+        return mappings.map(m => {
+            const hods = (m.matchedHods || []).map(h => `${escHtml(h.name)} (${escHtml(h.department)})`).join(', ') || 'None';
+            const staff = (m.matchedClassStaff || []).map(s => `${escHtml(s.name)} (${escHtml(s.department)} Y${escHtml(s.year)} ${escHtml(s.section || 'All')})`).join(', ') || 'None';
+            const statusText = m.mappingVerified ? 'Verified' : 'Mismatch / Missing';
+            const warnHtml = (m.warnings && m.warnings.length)
+                ? `<div style="margin-top:4px;color:#fbbf24;">${m.warnings.map(escHtml).join(' ')}</div>`
+                : '';
+            return `<div><strong>${escHtml(m.department)} &middot; ${escHtml(m.category)} &middot; Year ${escHtml(m.year)} &middot; Sec ${escHtml(m.section)}</strong> (${escHtml(m.recordCount)} row(s)) &mdash; <strong>${statusText}</strong><br>HOD: ${hods} | Class Staff: ${staff}${warnHtml}</div>`;
+        }).join('<hr style="border-color:rgba(255,255,255,0.08);margin:6px 0;">');
+    }
+
+    previewBtn?.addEventListener('click', async () => {
+        const file = fileInput?.files?.[0];
+        if (!file) {
+            setAlert('error', 'Please select a CSV file first.');
+            return;
+        }
+        previewBtn.disabled = true;
+        confirmBtn.disabled = true;
+        confirmCheck.checked = false;
+        latestPreviewOkToImport = false;
+        setAlert('', '');
+
+        try {
+            latestCsvText = await file.text();
+            const fd = new FormData();
+            fd.append('file', file);
+            const res = await adminFetch(`${API_BASE}/api/Admin/Students/BulkImport/Preview`, {
+                method: 'POST',
+                body: fd
+            });
+            const data = await res.json().catch(() => null);
+            if (!res.ok || !data) {
+                setAlert('error', data?.message || 'Failed to validate CSV file.');
+                previewSec.style.display = 'none';
+                return;
+            }
+
+            document.getElementById('biStatTotal').textContent = String(data.totalRecords ?? 0);
+            document.getElementById('biStatNew').textContent = String(data.validNewCount ?? 0);
+            document.getElementById('biStatDup').textContent = String(data.duplicateCount ?? 0);
+            document.getElementById('biStatInvalid').textContent = String(data.invalidCount ?? 0);
+            mappingBox.innerHTML = renderClassMappings(data.classMappings);
+
+            const rowsHtml = [];
+            (data.invalidRecords || []).forEach(r => {
+                rowsHtml.push(`<tr><td>${escHtml(r.rowNumber)}</td><td><span style="color:#f87171;font-weight:600;">Invalid</span></td><td>${escHtml(r.registerNumber)}</td><td>${escHtml(r.name)}</td><td>-</td><td>${escHtml((r.errors || []).join('; '))}</td></tr>`);
+            });
+            (data.duplicateRecords || []).forEach(r => {
+                rowsHtml.push(`<tr><td>${escHtml(r.rowNumber)}</td><td><span style="color:#fbbf24;font-weight:600;">Duplicate</span></td><td>${escHtml(r.registerNumber)}</td><td>${escHtml(r.name)}</td><td>${escHtml(r.existingDepartment || '-')} Y${escHtml(r.existingYear || '-')} ${escHtml(r.existingSection || '-')}</td><td>${escHtml(r.reason)}</td></tr>`);
+            });
+            (data.newRecords || []).forEach(r => {
+                rowsHtml.push(`<tr><td>${escHtml(r.rowNumber)}</td><td><span style="color:#34d399;font-weight:600;">New</span></td><td>${escHtml(r.registerNumber)}</td><td>${escHtml(r.name)}</td><td>${escHtml(r.department)} ${escHtml(r.category)} Y${escHtml(r.year)} ${escHtml(r.section)} (Sem ${escHtml(r.semester)})</td><td>${escHtml(r.email || '')}</td></tr>`);
+            });
+            tbody.innerHTML = rowsHtml.join('') || '<tr><td colspan="6" class="table-empty">No rows in CSV.</td></tr>';
+            previewSec.style.display = 'block';
+
+            if ((data.validNewCount ?? 0) === 0) {
+                setAlert('warning', 'No new valid student records to insert (all rows are already imported or invalid).');
+            } else if (!data.departmentCheckPassed) {
+                setAlert('error', 'Department / Class Staff / HOD verification failed. Review the mapping details above before importing.');
+            } else {
+                latestPreviewOkToImport = true;
+                setAlert('success', `Preview ready: ${data.validNewCount} new student(s) verified and ready for import.`);
+            }
+            updateConfirmButtonState();
+        } catch (err) {
+            console.error(err);
+            setAlert('error', 'Network error while previewing CSV.');
+        } finally {
+            previewBtn.disabled = false;
+        }
+    });
+
+    confirmBtn?.addEventListener('click', async () => {
+        if (!latestCsvText || !confirmCheck.checked || !latestPreviewOkToImport) return;
+        confirmBtn.disabled = true;
+        previewBtn.disabled = true;
+        try {
+            const res = await adminFetch(`${API_BASE}/api/Admin/Students/BulkImport/Confirm`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ csvContent: latestCsvText, confirmImport: true })
+            });
+            const payload = await res.json().catch(() => null);
+            const data = payload?.result || payload;
+            if (!res.ok) {
+                setAlert('error', payload?.message || 'Student bulk import failed.');
+                return;
+            }
+
+            document.getElementById('biStatTotal').textContent = String(data?.totalRecords ?? 0);
+            document.getElementById('biStatNew').textContent = String(data?.insertedCount ?? 0);
+            document.getElementById('biStatDup').textContent = String(data?.skippedDuplicateCount ?? 0);
+            document.getElementById('biStatInvalid').textContent = String(data?.failedCount ?? 0);
+
+            const rowsHtml = [];
+            (data?.importedRows || []).forEach(r => {
+                rowsHtml.push(`<tr><td>${escHtml(r.rowNumber)}</td><td><span style="color:#34d399;font-weight:600;">Imported</span></td><td>${escHtml(r.registerNumber)}</td><td>${escHtml(r.name)}</td><td>${escHtml(r.department)} ${escHtml(r.category)} Y${escHtml(r.year)} ${escHtml(r.section)} (Sem ${escHtml(r.semester)})</td><td>Student ID #${escHtml(r.studentId)}</td></tr>`);
+            });
+            (data?.skippedDuplicates || []).forEach(r => {
+                rowsHtml.push(`<tr><td>${escHtml(r.rowNumber)}</td><td><span style="color:#fbbf24;font-weight:600;">Skipped</span></td><td>${escHtml(r.registerNumber)}</td><td>${escHtml(r.name)}</td><td>-</td><td>${escHtml(r.reason)}</td></tr>`);
+            });
+            (data?.failedRows || []).forEach(r => {
+                rowsHtml.push(`<tr><td>${escHtml(r.rowNumber)}</td><td><span style="color:#f87171;font-weight:600;">Failed</span></td><td>${escHtml(r.registerNumber)}</td><td>${escHtml(r.name)}</td><td>-</td><td>${escHtml((r.errors || []).join('; '))}</td></tr>`);
+            });
+            if (rowsHtml.length) tbody.innerHTML = rowsHtml.join('');
+
+            latestPreviewOkToImport = false;
+            confirmCheck.checked = false;
+            setAlert('success', data?.message || 'Bulk import completed.');
+            document.getElementById('openBulkStudentImportBtn')?.dispatchEvent(new CustomEvent('studentsImported'));
+            if (typeof loadStudents === 'function') {
+                // Trigger existing table reload if visible
+                document.getElementById('subtabUserStudent')?.click();
+            }
+        } catch (err) {
+            console.error(err);
+            setAlert('error', 'Network error while confirming student import.');
+        } finally {
+            previewBtn.disabled = false;
+            updateConfirmButtonState();
+        }
+    });
+})();
